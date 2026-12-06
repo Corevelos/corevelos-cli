@@ -28,6 +28,7 @@ export {
   WEBHOOK_SIGNATURE_TOLERANCE_SECONDS,
 } from './webhooks.js'
 export { Schedules } from './schedules.js'
+export { Hosting } from './hosting.js'
 export type { ScheduledSandboxOptions } from './schedules.js'
 
 /**
@@ -86,7 +87,17 @@ export type {
   ListWebhookDeliveriesResponse,
   RedeliverWebhookResponse,
   Schedule,
+  ScheduleJob,
+  ScheduleJobRun,
   ListSchedulesResponse,
+  CreateHostedService,
+  HostedService,
+  HostedRelease,
+  HostedReleaseSpec,
+  HostedBuiltImage,
+  HostedRailpackInfo,
+  HostedEnvironment,
+  HostedEnvironmentPatch,
 } from './contract/index.js'
 
 export type { KeyUsageIntervals } from './account.js'

@@ -12,7 +12,6 @@ import * as contract from './contract/index.js'
  */
 import {
   BillingAccountSchema,
-  PaymentHistorySchema,
   BillingEstimateSchema,
   HealthResponseSchema,
   KeyUsageIntervalsResponseSchema,
@@ -39,7 +38,6 @@ import {
 import type { z } from 'zod'
 import type {
   BillingAccount,
-  PaymentHistory,
   BillingEstimate,
   CreateTemplateBodyInput,
   DeleteSnapshotResponse,
@@ -89,7 +87,7 @@ export class Templates {
     return this.client.request(contract.TemplateBuildCapabilitiesSchema, { path: '/api/v1/templates/capabilities', signal })
   }
 
-  /** Prepare a Docker image inside an owned funded build sandbox. Upload chunks
+  /** Prepare a Docker image inside an owned build sandbox. Upload chunks
    * to DOCKER_TEMPLATE_INPUT_ROOT/buildId/fileIndex-chunkIndex first. */
   async prepareDocker(sandboxId: string, buildId: string, spec: z.input<typeof contract.PrepareDockerTemplateBodySchema>, signal?: AbortSignal): Promise<contract.DockerTemplatePreparation> {
     const params = contract.DockerTemplateBuildParamsSchema.parse({ sandboxId, buildId })
@@ -333,49 +331,12 @@ export interface BillingPeriod {
  * Every figure comes from the ledger, rated against the rate card in force:
  * the account (spend cap, balance, status), the plan, rated usage with the
  * per-line arithmetic a customer needs to reproduce the total, the raw
- * intervals, verified payment history, and the one-call estimate a dashboard
- * header wants. Operator-only routes (finalizing, voiding, credit notes,
- * anomalies) are not here: this SDK is a customer credential, and the service
- * refuses it those routes anyway.
+ * intervals, and the one-call estimate a dashboard header wants. Operator-only
+ * routes (finalizing, voiding, credit notes, anomalies) are not here: this SDK
+ * is a customer credential, and the service refuses it those routes anyway.
  */
 export class Billing {
   constructor(private readonly client: CorevelosClient) {}
-  wallet() {
-    return this.client.request(contract.PrepaidWalletSchema, { path: '/api/v1/billing/wallet' })
-  }
-  walletHistory() {
-    return this.client.request(contract.PrepaidHistorySchema, { path: '/api/v1/billing/wallet/history' })
-  }
-  walletActivity(query: { limit?: number; cursor?: string } = {}) {
-    return this.client.request(contract.WalletActivitySchema, { path: '/api/v1/billing/wallet/activity', query })
-  }
-  payment(purchaseId: string) {
-    return this.client.request(contract.PaymentRecordSchema, {
-      path: `/api/v1/billing/payments/${encodeURIComponent(purchaseId)}`,
-    })
-  }
-  reconcilePayment(purchaseId: string) {
-    return this.client.request(contract.PaymentRecordSchema, {
-      method: 'POST',
-      path: `/api/v1/billing/payments/${encodeURIComponent(purchaseId)}/reconcile`,
-    })
-  }
-  paymentInvoice(purchaseId: string) {
-    return this.client.request(contract.CheckoutUrlResponseSchema, {
-      method: 'POST',
-      path: `/api/v1/billing/payments/${encodeURIComponent(purchaseId)}/invoice`,
-    })
-  }
-  portal() {
-    return this.client.request(contract.CheckoutUrlResponseSchema, { path: '/api/v1/billing/portal' })
-  }
-  checkout(input: z.input<typeof contract.BuyCreditPackSchema>) {
-    return this.client.request(contract.CheckoutUrlResponseSchema, {
-      method: 'POST',
-      path: '/api/v1/billing/checkout',
-      body: contract.BuyCreditPackSchema.parse(input),
-    })
-  }
   setSpendCap(spendCapMicros: number | null) {
     return this.client.request(contract.BillingAccountSchema, {
       method: 'PUT',
@@ -460,12 +421,6 @@ export class Billing {
       },
       signal,
     })
-  }
-
-  /** Verified credit-pack purchases for the authenticated billing workspace. */
-  async listPayments(options: { limit?: number; cursor?: string; signal?: AbortSignal } = {}): Promise<PaymentHistory> {
-    const { signal, ...query } = options
-    return this.client.request(PaymentHistorySchema, { path: '/api/v1/billing/payments', query, signal })
   }
 }
 

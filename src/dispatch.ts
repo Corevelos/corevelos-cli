@@ -20,6 +20,7 @@ import { runtime, type CliRuntime } from './runtime.js'
 import { configuredEndpoint, endpoint, SessionStore } from './session.js'
 import { mcpCommands } from './commands/mcp.js'
 import { sandboxCommands } from './commands/sandboxes.js'
+import { hostingCommands } from './commands/hosting.js'
 
 /** The complete executable catalog; also the sole input to help and completion. */
 export const COMMANDS: readonly CommandSpec[] = [
@@ -47,6 +48,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...authCommands,
   ...workspaceCommands,
   ...sandboxCommands,
+  ...hostingCommands,
   ...lifecycleCommands,
   ...executionCommands,
   ...fileCommands,
@@ -58,7 +60,7 @@ export const COMMANDS: readonly CommandSpec[] = [
 /** Longest command path, for aligned help output. */
 const PATH_WIDTH = Math.max(...COMMANDS.map((command) => command.path.length))
 
-/** Root help is an overview; --all lists the 35 supported actions. */
+/** Root help is an overview; --all lists all supported actions. */
 const HELP_SECTIONS = [
   {
     title: 'sandbox and development commands',
@@ -66,6 +68,7 @@ const HELP_SECTIONS = [
       auth: 'Sign in, select an organization and configure the endpoint.',
       workspace: 'List accessible workspaces.',
       sandbox: 'Create, inspect, connect and manage sandbox lifecycle.',
+      hosting: 'Deploy hosted services and manage releases and rollback.',
       exec: 'Run a shell command in a sandbox.',
       files: 'Upload and download sandbox files.',
       snapshot: 'Create, list and delete sandbox snapshots.',

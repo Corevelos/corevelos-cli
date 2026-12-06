@@ -1,7 +1,7 @@
 import { SnapshotModeSchema, StorageBackendSchema, RestartPolicySchema, RestartBackoffSchema, LivenessProbeSchema } from './runtime.js';
 import { z } from 'zod';
 import type { ContractLimits } from './limits.js';
-import { CronExpressionSchema } from './schedules.js';
+import { CronExpressionSchema, ScheduleJobSchema } from './schedules.js';
 import { SandboxNetworkPolicySchema } from './network.js';
 import { VolumeMountListSchema } from './volumes.js';
 import { ProjectIdSchema } from './projects.js';
@@ -146,6 +146,7 @@ export function createRequestSchemas(limits: ContractLimits) {
         name: z.string().min(1).max(200).optional(),
         cron: CronExpressionSchema,
         sandbox: CreateSandboxBodySchema,
+        job: ScheduleJobSchema.optional(),
         enabled: z
             .boolean()
             .default(true),
@@ -157,10 +158,11 @@ export function createRequestSchemas(limits: ContractLimits) {
         cron: CronExpressionSchema.optional(),
         enabled: z.boolean().optional(),
         sandbox: CreateSandboxBodySchema.optional(),
+        job: ScheduleJobSchema.nullable().optional(),
     })
         .strict()
-        .refine((body) => body.name !== undefined || body.cron !== undefined || body.enabled !== undefined || body.sandbox !== undefined, {
-        message: 'nothing to update: set at least one of name, cron, enabled, sandbox',
+        .refine((body) => Object.keys(body).length > 0, {
+        message: 'nothing to update: set at least one of name, cron, enabled, sandbox, job',
     });
     return {
         CreateSandboxBodySchema,

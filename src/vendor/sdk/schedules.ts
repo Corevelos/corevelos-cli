@@ -6,16 +6,16 @@
  * would — the same quota, spend and template gates, the same per-key billing
  * attribution — and tells the subject's webhook endpoints (`schedule.fired`
  * with the new sandbox's id, or `schedule.failed` with the refusal's reason).
- * What runs *inside* the sandbox is the customer's automation responding to
- * that webhook; a schedule never runs anything itself.
+ * An optional command runs before the outcome is delivered and retains a
+ * bounded output tail in the job's run history.
  *
  * The cron dialect is deliberately small: five fields (minute hour
  * day-of-month month day-of-week), UTC only, digits only — no names, no
  * macros, no seconds. An expression with no occurrence inside the five-year
  * horizon (a February 31st) is refused at create.
  */
-import { ListSchedulesResponseSchema, ScheduleSchema, defaultRequestSchemas } from './contract/index.js'
-import type { ListSchedulesResponse, Schedule, SandboxNetworkPolicyInput, VolumeMountInputRaw } from './contract/index.js'
+import { ListScheduleJobRunsSchema, ListSchedulesResponseSchema, ScheduleJobRunSchema, ScheduleSchema, defaultRequestSchemas } from './contract/index.js'
+import type { ListSchedulesResponse, Schedule, ScheduleJob, SandboxNetworkPolicyInput, VolumeMountInputRaw } from './contract/index.js'
 
 import type { CorevelosClient } from './client.js'
 
@@ -80,13 +80,14 @@ export class Schedules {
    * next fire included.
    */
   async create(
-    spec: { cron: string; sandbox?: ScheduledSandboxOptions; name?: string; enabled?: boolean; signal?: AbortSignal },
+    spec: { cron: string; sandbox?: ScheduledSandboxOptions; name?: string; enabled?: boolean; job?: ScheduleJob; signal?: AbortSignal },
   ): Promise<Schedule> {
     const body = defaultRequestSchemas.CreateScheduleBodySchema.parse({
       cron: spec.cron,
       sandbox: toCreateBody(spec.sandbox ?? {}),
       ...(spec.name === undefined ? {} : { name: spec.name }),
       ...(spec.enabled === undefined ? {} : { enabled: spec.enabled }),
+      ...(spec.job === undefined ? {} : { job: spec.job }),
     })
     return this.client.request(ScheduleSchema, { method: 'POST', path: API, body, signal: spec.signal })
   }
@@ -114,6 +115,7 @@ export class Schedules {
       cron?: string
       enabled?: boolean
       sandbox?: ScheduledSandboxOptions
+      job?: ScheduleJob | null
       signal?: AbortSignal
     },
   ): Promise<Schedule> {
@@ -122,6 +124,7 @@ export class Schedules {
       ...(changes.cron === undefined ? {} : { cron: changes.cron }),
       ...(changes.enabled === undefined ? {} : { enabled: changes.enabled }),
       ...(changes.sandbox === undefined ? {} : { sandbox: toCreateBody(changes.sandbox) }),
+      ...(changes.job === undefined ? {} : { job: changes.job }),
     })
     return this.client.request(ScheduleSchema, {
       method: 'PATCH',
@@ -129,6 +132,14 @@ export class Schedules {
       body,
       signal: changes.signal,
     })
+  }
+
+  runs(scheduleId: string, before?: string, signal?: AbortSignal) {
+    return this.client.request(ListScheduleJobRunsSchema, { path: `${schedulePath(scheduleId)}/runs`, query: { before }, signal })
+  }
+
+  run(scheduleId: string, runAt: string, signal?: AbortSignal) {
+    return this.client.request(ScheduleJobRunSchema, { path: `${schedulePath(scheduleId)}/runs/${encodeURIComponent(runAt)}`, signal })
   }
 
   /**
