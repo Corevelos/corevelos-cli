@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { ExposedPortEndpointSchema } from './contract/index.js'
 /**
  * The `Sandbox` class — the E2B vocabulary over Corevelos routes.
@@ -19,10 +20,23 @@ import { ExposedPortEndpointSchema } from './contract/index.js'
  * — is already true.
  */
 import {
+  BulkKillSandboxesBodySchema,
+  BulkKillSandboxesResponseSchema,
+  CreatePreviewTokenBodySchema,
+  CreatePreviewTokenResponseSchema,
   CreateSandboxResponseSchema,
+  CreateSandboxTokenBodySchema,
+  CreateSandboxTokenResponseSchema,
   ForkSandboxResponseSchema,
+  type BulkKillSandboxesBodyInput,
+  type BulkKillSandboxesResponse,
+  type CreatePreviewTokenResponse,
+  type CreateSandboxTokenResponse,
+  type SandboxBrowserTokenScope,
   type ForkSandboxResponse, type ForkSandboxBodyInput,
   CreateSnapshotResponseSchema,
+  ListSandboxGroupsQuerySchema,
+  ListSandboxGroupsResponseSchema,
   ListSandboxesResponseSchema,
   ListSandboxesQuerySchema,
   PauseResponseSchema,
@@ -37,11 +51,14 @@ import {
   SandboxMetricsSchema,
   SandboxNetworkPolicySchema,
   SandboxNetworkStateSchema,
+  SandboxQuotaSummaryResponseSchema,
   SandboxRefreshResponseSchema,
   RunCostSummarySchema,
   defaultRequestSchemas,
   type CreateSandboxBody,
   type CreateSnapshotResponse,
+  type ListSandboxGroupsQueryInput,
+  type ListSandboxGroupsResponse,
   type ListSandboxesResponse,
   type PauseResponse,
   type PreviewUrlsResponse,
@@ -55,6 +72,7 @@ import {
   type SandboxNetworkPolicy,
   type SandboxNetworkPolicyInput,
   type SandboxNetworkState,
+  type SandboxQuotaSummaryResponse,
   type SandboxRefreshResponse,
   type VolumeMountInputRaw,
 } from './contract/index.js'
@@ -65,6 +83,26 @@ import { Commands, Files, Pty } from './modules.js'
 import { parseSseFrames, validateSseEvents } from './sse.js'
 
 const API = '/api/v1/sandboxes'
+
+export type ClientInput = CorevelosClient | CorevelosClientOptions
+
+function resolveClient(input?: ClientInput): CorevelosClient {
+  return input instanceof CorevelosClient ? input : new CorevelosClient(input)
+}
+
+function serializeMetadataFilter(
+  metadata?: Record<string, string>,
+  label?: string,
+): string | undefined {
+  const parts: string[] = []
+  if (label) parts.push(label)
+  if (metadata) {
+    for (const [k, v] of Object.entries(metadata)) {
+      parts.push(`${k}=${v}`)
+    }
+  }
+  return parts.length > 0 ? parts.join(',') : undefined
+}
 
 export interface RunCodeOptions {
   language?: 'python' | 'javascript' | 'typescript' | 'r' | 'java' | 'bash'
@@ -82,7 +120,7 @@ function sandboxPath(sandboxId: string, suffix = ''): string {
 }
 
 export interface SandboxCreateOptions extends Pick<CreateSandboxBody,
-  'backend' | 'restartPolicy' | 'restartBackoff' | 'livenessProbe' | 'autoPauseMemory'> {
+  'backend' | 'restartPolicy' | 'restartBackoff' | 'livenessProbe' | 'autoPauseMemory' | 'cpu' | 'memory'> {
   /** Template id or name. Omitted means the deployment default. */
   template?: string
   /** Requested lifetime in seconds; NEVER_TIMEOUT (-1) is unlimited while funded. */
@@ -106,6 +144,10 @@ export interface SandboxCreateOptions extends Pick<CreateSandboxBody,
   autoPause?: boolean
   /** Wake on inbound traffic. Requires `autoPause: true`. */
   autoResume?: boolean
+  /** Auto-pause after this many seconds with no exec/PTY/files/preview activity (requires `autoPause: true`). */
+  idleTimeoutSeconds?: number
+  /** Auto-delete/reclaim after remaining paused for this many seconds (0 disables). */
+  pausedTtlSeconds?: number
   /**
    * Who can reach this sandbox's ports from outside the guest. `restricted`
    * (the deployment default when omitted here too) gates every port behind the
@@ -129,14 +171,26 @@ export interface SandboxCreateOptions extends Pick<CreateSandboxBody,
 export interface SandboxListOptions {
   /** Narrow results to an accessible project. */
   projectId?: string
-  /** Page size, 1–100. */
+  /** Page size, 1–200. */
   limit?: number
   /** Filter by state, e.g. `running` or `paused`. */
   state?: 'running' | 'paused' | 'pausing' | 'unknown'
+  /** Filter by exact key-value metadata pairs (AND-ed), e.g. `{ run_id: 'eval-42' }`. */
+  metadata?: Record<string, string>
   /** Filter by a `key=value,key=value` metadata expression. */
   label?: string
   /** Page continuation token from a previous response. */
   nextToken?: string
+  signal?: AbortSignal
+}
+
+export interface SandboxBulkKillOptions extends BulkKillSandboxesBodyInput {
+  client?: ClientInput
+  signal?: AbortSignal
+}
+
+export interface SandboxListGroupsOptions extends ListSandboxGroupsQueryInput {
+  client?: ClientInput
   signal?: AbortSignal
 }
 
@@ -377,12 +431,37 @@ export class Sandbox {
   }
 
   async createSnapshot(
-    options: { name?: string; mode?: 'full' | 'fs-only'; backend?: string; signal?: AbortSignal } = {},
+    options: { name?: string; mode?: 'full' | 'fs-only'; backend?: string; ttlSeconds?: number; signal?: AbortSignal } = {},
   ): Promise<CreateSnapshotResponse> {
     return this.client.request(CreateSnapshotResponseSchema, {
       method: 'POST',
       path: sandboxPath(this.sandboxId, '/snapshots'),
-      body: { ...(options.name === undefined ? {} : { name: options.name }), ...(options.mode === undefined ? {} : { mode: options.mode }), ...(options.backend === undefined ? {} : { backend: options.backend }) },
+      body: {
+        ...(options.name === undefined ? {} : { name: options.name }),
+        ...(options.mode === undefined ? {} : { mode: options.mode }),
+        ...(options.backend === undefined ? {} : { backend: options.backend }),
+        ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+      },
+      signal: options.signal,
+    })
+  }
+
+  /**
+   * Hot-attach an existing persistent volume into this running sandbox (Cube v0.9.0+).
+   * The mount persists across pause, resume, and snapshot.
+   */
+  async attachVolume(
+    options: { volumeId: string; path: string; readOnly?: boolean; signal?: AbortSignal },
+  ): Promise<void> {
+    await this.client.request(SandboxDetailSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/volumes'),
+      body: {
+        volumeId: options.volumeId,
+        path: options.path,
+        ...(options.readOnly === undefined ? {} : { readOnly: options.readOnly }),
+      },
+      expectEmpty: true,
       signal: options.signal,
     })
   }
@@ -515,18 +594,73 @@ export class Sandbox {
   }
 
   /**
-   * One shareable preview URL: `https://{port}-{sandboxId}.{domain}/{path}`.
+   * Mint a short-lived signed preview token bound strictly to `(sandboxId, port)`.
+   * Private by default: grants access to HTTP & WebSocket/HMR on that single port
+   * without exposing master API keys or sandbox-wide traffic tokens.
+   */
+  async createPreviewToken(
+    port: number,
+    options: { ttlSeconds?: number; signal?: AbortSignal } = {},
+  ): Promise<CreatePreviewTokenResponse> {
+    const body = CreatePreviewTokenBodySchema.parse({
+      port,
+      ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+    })
+    return this.client.request(CreatePreviewTokenResponseSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/preview-token'),
+      body,
+      signal: options.signal,
+    })
+  }
+
+  /**
+   * Mint a short-lived single-sandbox scoped browser token (`cvs_...`) strictly
+   * limited to explicit scopes (`exec`, `pty`, `files`, `ports`) so frontends
+   * never hold master API keys.
+   */
+  async createScopedToken(options: {
+    scopes: SandboxBrowserTokenScope[]
+    ttlSeconds?: number
+    allowedPorts?: number[]
+    signal?: AbortSignal
+  }): Promise<CreateSandboxTokenResponse> {
+    const body = CreateSandboxTokenBodySchema.parse({
+      scopes: options.scopes,
+      ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+      ...(options.allowedPorts === undefined ? {} : { allowedPorts: options.allowedPorts }),
+    })
+    return this.client.request(CreateSandboxTokenResponseSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/tokens'),
+      body,
+      signal: options.signal,
+    })
+  }
+
+  /**
+   * One preview URL for `port`.
    *
-   * `path` is everything after the host, including a leading `/` — pass
-   * `/index.html`, not `index.html`, because the proxy forwards it verbatim.
-   * The URL alone reaches the port only when exposure is public; a restricted
-   * sandbox answers 403 until the request also carries the token
-   * (header `e2b-traffic-access-token`) — see `getPreviewInfo`.
+   * - Default (`signed` omitted/false): returns `https://{port}-{sandboxId}.{domain}{path}`.
+   * - Signed (`signed: true`): mints a short-lived per-port preview token via
+   *   `createPreviewToken(port)` and returns the ready-to-open private proxy URL
+   *   with transparent wake-on-HTTP and WebSocket/HMR support.
    */
   async getPreviewUrl(
     port: number,
-    options: { path?: string; scheme?: 'https' | 'http'; signal?: AbortSignal } = {},
+    options: { path?: string; scheme?: 'https' | 'http'; signed?: boolean; ttlSeconds?: number; signal?: AbortSignal } = {},
   ): Promise<string> {
+    if (options.signed) {
+      const minted = await this.createPreviewToken(port, {
+        ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      })
+      if (!options.path || options.path === '/') return minted.url
+      const parsed = new URL(minted.url)
+      const extraPath = options.path.startsWith('/') ? options.path : `/${options.path}`
+      parsed.pathname = `${parsed.pathname.replace(/\/$/, '')}${extraPath}`
+      return parsed.toString()
+    }
     const host = await this.getHost(port, options.signal)
     const scheme = options.scheme ?? 'https'
     const suffix = options.path === undefined ? '' : options.path
@@ -552,9 +686,9 @@ export class Sandbox {
 
   /** Boot a new sandbox. Resolves when the control plane has accepted it. */
   static async create(
-    options: SandboxCreateOptions & { client?: CorevelosClientOptions } = {},
+    options: SandboxCreateOptions & { client?: ClientInput } = {},
   ): Promise<Sandbox> {
-    const client = new CorevelosClient(options.client)
+    const client = resolveClient(options.client)
     const body: CreateSandboxBody = defaultRequestSchemas.CreateSandboxBodySchema.parse({
       ...(options.template === undefined ? {} : { template: options.template }),
       ...(options.timeoutSeconds === undefined ? {} : { timeoutSeconds: options.timeoutSeconds }),
@@ -565,23 +699,26 @@ export class Sandbox {
       ...(options.volumeMounts === undefined ? {} : { volumeMounts: options.volumeMounts }),
       ...(options.autoPause === undefined ? {} : { autoPause: options.autoPause }),
       ...(options.autoResume === undefined ? {} : { autoResume: options.autoResume }),
+      ...(options.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: options.idleTimeoutSeconds }),
+      ...(options.pausedTtlSeconds === undefined ? {} : { pausedTtlSeconds: options.pausedTtlSeconds }),
       ...(options.exposure === undefined ? {} : { exposure: options.exposure }),
       ...(options.backend === undefined ? {} : { backend: options.backend }),
       ...(options.restartPolicy === undefined ? {} : { restartPolicy: options.restartPolicy }),
       ...(options.restartBackoff === undefined ? {} : { restartBackoff: options.restartBackoff }),
       ...(options.livenessProbe === undefined ? {} : { livenessProbe: options.livenessProbe }),
       ...(options.autoPauseMemory === undefined ? {} : { autoPauseMemory: options.autoPauseMemory }),
+      ...(options.cpu === undefined ? {} : { cpu: options.cpu }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
     })
+    // Auto-generate an Idempotency-Key when omitted so automatic 429/503 retries
+    // during high-concurrency bursts never double-boot a MicroVM.
+    const idempotencyKey = options.idempotencyKey ?? `cv-sdk-${randomUUID()}`
     const sandbox = await client.request(CreateSandboxResponseSchema, {
       method: 'POST',
       path: API,
       body,
       signal: options.signal,
-      // A header, not a body field: the key must not change the body the
-      // control plane fingerprints it against.
-      ...(options.idempotencyKey === undefined
-        ? {}
-        : { headers: { 'idempotency-key': options.idempotencyKey } }),
+      headers: { 'idempotency-key': idempotencyKey },
     })
     return new Sandbox(sandbox.sandboxId, client, {
       ...(sandbox.trafficAccessToken === undefined ? {} : { trafficAccessToken: sandbox.trafficAccessToken }),
@@ -591,32 +728,82 @@ export class Sandbox {
   }
 
   /** A handle to an existing sandbox. Nothing is verified until the first call. */
-  static connect(sandboxId: string, clientOptions: CorevelosClientOptions = {}): Sandbox {
-    return new Sandbox(sandboxId, new CorevelosClient(clientOptions))
+  static connect(sandboxId: string, clientOptions: ClientInput = {}): Sandbox {
+    return new Sandbox(sandboxId, resolveClient(clientOptions))
   }
 
   /** List this credential's sandboxes. */
   static async list(
-    options: SandboxListOptions & { client?: CorevelosClientOptions } = {},
+    options: SandboxListOptions & { client?: ClientInput } = {},
   ): Promise<ListSandboxesResponse> {
+    const metadataExpr = serializeMetadataFilter(options.metadata, options.label)
     ListSandboxesQuerySchema.parse({
       state: options.state,
-      metadata: options.label,
+      metadata: metadataExpr,
       projectId: options.projectId,
       limit: options.limit,
       nextToken: options.nextToken,
     })
-    const client = new CorevelosClient(options.client)
+    const client = resolveClient(options.client)
     return client.request(ListSandboxesResponseSchema, {
       path: API,
       query: {
         projectId: options.projectId,
         limit: options.limit,
         ...(options.state === undefined ? {} : { state: options.state }),
-        // `label` is the SDK's name for the service's `metadata` filter — the
-        // expression grammar (`key=value,key=value`) is the service's own.
-        ...(options.label === undefined ? {} : { metadata: options.label }),
+        ...(metadataExpr === undefined ? {} : { metadata: metadataExpr }),
         ...(options.nextToken === undefined ? {} : { nextToken: options.nextToken }),
+      },
+      signal: options.signal,
+    })
+  }
+
+  /** Bulk-terminate all accessible non-hosted sandboxes matching ALL metadata key-value pairs. */
+  static async bulkKill(options: SandboxBulkKillOptions): Promise<BulkKillSandboxesResponse> {
+    const body = BulkKillSandboxesBodySchema.parse({
+      metadata: options.metadata,
+      ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
+      ...(options.state === undefined ? {} : { state: options.state }),
+      ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }),
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+    })
+    const client = resolveClient(options.client)
+    return client.request(BulkKillSandboxesResponseSchema, {
+      method: 'POST',
+      path: `${API}/bulk-kill`,
+      body,
+      signal: options.signal,
+      retryable: true,
+    })
+  }
+
+  /** Read live concurrency counts, tier ceilings, and estimated hourly burn rate. */
+  static async getQuotaSummary(
+    options: { client?: ClientInput; signal?: AbortSignal } = {},
+  ): Promise<SandboxQuotaSummaryResponse> {
+    const client = resolveClient(options.client)
+    return client.request(SandboxQuotaSummaryResponseSchema, {
+      path: `${API}/summary`,
+      signal: options.signal,
+    })
+  }
+
+  /** Group accessible sandboxes by a metadata key (default `run_id`, e.g. `tenant_id`). */
+  static async listGroups(options: SandboxListGroupsOptions = {}): Promise<ListSandboxGroupsResponse> {
+    const parsed = ListSandboxGroupsQuerySchema.parse({
+      ...(options.groupBy === undefined ? {} : { groupBy: options.groupBy }),
+      ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
+      ...(options.state === undefined ? {} : { state: options.state }),
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+    })
+    const client = resolveClient(options.client)
+    return client.request(ListSandboxGroupsResponseSchema, {
+      path: `${API}/groups`,
+      query: {
+        groupBy: parsed.groupBy,
+        ...(parsed.projectId === undefined ? {} : { projectId: parsed.projectId }),
+        ...(parsed.state === undefined ? {} : { state: parsed.state }),
+        limit: parsed.limit,
       },
       signal: options.signal,
     })

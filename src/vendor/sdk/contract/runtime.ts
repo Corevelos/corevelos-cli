@@ -26,6 +26,16 @@ const blockIo = z.strictObject({ throughputMiBps: limit, iops: limit })
     .refine(value => Object.values(value).some(item => item !== undefined), { message: 'At least one block I/O ceiling is required' });
 export const TemplateQosSchema = z.strictObject({ network: network.optional(), blockIo: blockIo.optional() })
     .refine(value => value.network !== undefined || value.blockIo !== undefined, { message: 'At least one QoS section is required' });
+export const TemplateLifecycleExecSchema = z.strictObject({
+    command: z.array(z.string().min(1).max(1024)).min(1).max(64),
+});
+export const TemplateLifecycleHookSchema = z.strictObject({
+    exec: TemplateLifecycleExecSchema,
+});
+export const TemplateLifecycleSchema = z.strictObject({
+    postStart: TemplateLifecycleHookSchema.optional(),
+    preStop: TemplateLifecycleHookSchema.optional(),
+}).refine(value => value.postStart !== undefined || value.preStop !== undefined, { message: 'At least one lifecycle hook is required' });
 export type SnapshotMode = z.infer<typeof SnapshotModeSchema>;
 export type StorageBackend = z.infer<typeof StorageBackendSchema>;
 export type RestartPolicy = z.infer<typeof RestartPolicySchema>;
@@ -33,3 +43,6 @@ export type RestartBackoff = z.infer<typeof RestartBackoffSchema>;
 export type LivenessProbe = z.infer<typeof LivenessProbeSchema>;
 export type RestartStatus = z.infer<typeof RestartStatusSchema>;
 export type TemplateQos = z.infer<typeof TemplateQosSchema>;
+export type TemplateLifecycleExec = z.infer<typeof TemplateLifecycleExecSchema>;
+export type TemplateLifecycleHook = z.infer<typeof TemplateLifecycleHookSchema>;
+export type TemplateLifecycle = z.infer<typeof TemplateLifecycleSchema>;

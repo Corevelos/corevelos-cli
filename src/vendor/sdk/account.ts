@@ -35,7 +35,7 @@ import {
   SetTemplateAliasBodySchema,
   isApiKeyToken,
 } from './contract/index.js'
-import type { z } from 'zod'
+import { z } from 'zod'
 import type {
   BillingAccount,
   BillingEstimate,
@@ -527,4 +527,76 @@ export async function getHealth(options: { apiBaseUrl?: string; signal?: AbortSi
 /** The execution, upload and download ceilings enforced by this deployment. */
 export function getLimits(client: CorevelosClient) {
   return client.request(contract.LimitsResponseSchema, { path: '/api/v1/limits' })
+}
+
+// ── Per-tenant (`metadata.tenant_id`) Quotas & Attribution ──────────────────
+
+/**
+ * Lightweight per-end-user (`metadata.tenant_id`) concurrency quotas, hard spend
+ * caps, and metered attribution under one parent Corevelos project.
+ */
+export class Tenants {
+  constructor(private readonly client: CorevelosClient) {}
+
+  /** List all tenants with configured quotas or live sandboxes in a project. */
+  async list(projectId: string, signal?: AbortSignal): Promise<contract.ListProjectTenantsResponse> {
+    return this.client.request(contract.ListProjectTenantsResponseSchema, {
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/tenants`,
+      signal,
+    })
+  }
+
+  /** Create or update concurrency and/or monthly spend-cap limits for one `tenant_id`. */
+  async upsertQuota(
+    projectId: string,
+    tenantId: string,
+    quota: contract.UpsertTenantQuotaBody,
+    signal?: AbortSignal,
+  ): Promise<contract.TenantQuotaRecord> {
+    const body = contract.UpsertTenantQuotaBodySchema.parse(quota)
+    return this.client.request(contract.TenantQuotaRecordSchema, {
+      method: 'PUT',
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/tenants/${encodeURIComponent(tenantId)}/quota`,
+      body,
+      signal,
+    })
+  }
+
+  /** Read metered usage breakdown and spend vs cap for one `tenant_id`. */
+  async getUsage(
+    projectId: string,
+    tenantId: string,
+    signal?: AbortSignal,
+  ): Promise<contract.TenantUsageSummary> {
+    return this.client.request(contract.TenantUsageSummarySchema, {
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/tenants/${encodeURIComponent(tenantId)}/usage`,
+      signal,
+    })
+  }
+
+  /** Unpause a `spend_cap_paused` tenant after raising or clearing its spend cap. */
+  async unpause(
+    projectId: string,
+    tenantId: string,
+    signal?: AbortSignal,
+  ): Promise<contract.TenantQuotaRecord> {
+    return this.client.request(contract.TenantQuotaRecordSchema, {
+      method: 'POST',
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/tenants/${encodeURIComponent(tenantId)}/unpause`,
+      signal,
+    })
+  }
+
+  /** Delete per-tenant quota overrides for one `tenant_id`. */
+  async deleteQuota(
+    projectId: string,
+    tenantId: string,
+    signal?: AbortSignal,
+  ): Promise<{ deleted: boolean }> {
+    return this.client.request(z.object({ deleted: z.boolean() }), {
+      method: 'DELETE',
+      path: `/api/v1/projects/${encodeURIComponent(projectId)}/tenants/${encodeURIComponent(tenantId)}/quota`,
+      signal,
+    })
+  }
 }

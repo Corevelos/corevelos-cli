@@ -10,6 +10,8 @@
 import {
   FileEntrySchema,
   FileExistsResponseSchema,
+  FileWatchEventSchema,
+  type FileWatchEvent,
   ListFilesResponseSchema,
   ListProcessesResponseSchema,
   MakeDirResponseSchema,
@@ -296,6 +298,26 @@ export class Files {
       expectEmpty: true,
       signal,
     })
+  }
+
+  /**
+   * Stream filesystem change events (`ready`, `change`, `heartbeat`, `error`)
+   * under `path` over SSE. Break or abort `signal` to stop watching.
+   */
+  async *watch(
+    path: string,
+    options: { recursive?: boolean; pollIntervalMs?: number; signal?: AbortSignal } = {},
+  ): AsyncGenerator<FileWatchEvent> {
+    const response = await this.client.stream({
+      path: sandboxPath(this.sandboxId, '/files/watch'),
+      query: {
+        path,
+        ...(options.recursive === undefined ? {} : { recursive: String(options.recursive) }),
+        ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
+      },
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })
+    yield* validateSseEvents(parseSseFrames(response), FileWatchEventSchema, `${this.sandboxId} file watch`)
   }
 }
 

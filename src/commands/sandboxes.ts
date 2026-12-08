@@ -155,29 +155,35 @@ const list: CommandSpec = {
   path: 'sandbox list',
   summary: "List this credential's sandboxes.",
   usage:
-    'corevelos sandbox list [--json] [--project <proj_id>] [--limit <1-100>] [--state running|paused|pausing|unknown] [--metadata K=V,K=V] [--next-token <cursor>]',
+    'corevelos sandbox list [--json | --format json|table] [--project <proj_id>] [--limit <1-200>] [--state running|paused|pausing|unknown] [--metadata K=V,K=V]... [--next-token <cursor>]',
   needsCredential: true,
   async run(argv, io) {
     const { values } = parseArgs({
       args: [...argv],
       options: {
         json: { type: 'boolean' },
+        format: { type: 'string' },
         project: { type: 'string' },
         limit: { type: 'string' },
         state: { type: 'string' },
-        metadata: { type: 'string' },
+        metadata: { type: 'string', multiple: true },
         'next-token': { type: 'string' },
       },
       allowPositionals: false,
     })
+    if (values.format !== undefined && values.format !== 'json' && values.format !== 'table') {
+      throw new CliError('--format must be "json" or "table".')
+    }
+    const wantJson = Boolean(values.json) || values.format === 'json'
+    const label = values.metadata && values.metadata.length > 0 ? values.metadata.join(',') : undefined
     const page = await Sandbox.list({
       projectId: values.project,
       limit: numberFlag(values, 'limit'),
       state: SandboxStateSchema.optional().parse(values.state),
-      label: values.metadata,
+      label,
       nextToken: values['next-token'],
     })
-    if (values.json) {
+    if (wantJson) {
       json(io, page)
       return 0
     }
@@ -197,20 +203,24 @@ const list: CommandSpec = {
 const get: CommandSpec = {
   path: 'sandbox get',
   summary: "Print one sandbox's record.",
-  usage: 'corevelos sandbox get <id> [--json] [--cost]',
+  usage: 'corevelos sandbox get <id> [--json | --format json|table] [--cost]',
   needsCredential: true,
   async run(argv, io) {
     const { positionals, values } = parseArgs({
       args: [...argv],
-      options: { json: { type: 'boolean' }, cost: { type: 'boolean' } },
+      options: { json: { type: 'boolean' }, format: { type: 'string' }, cost: { type: 'boolean' } },
       allowPositionals: true,
     })
+    if (values.format !== undefined && values.format !== 'json' && values.format !== 'table') {
+      throw new CliError('--format must be "json" or "table".')
+    }
+    const wantJson = Boolean(values.json) || values.format === 'json'
     if (positionals.length !== 1) throw new CliError('sandbox get requires one id.')
     const id = positionals[0]!
     const sandbox = Sandbox.connect(id)
     const detail = await sandbox.getInfo()
     const cost = values.cost ? await sandbox.getCost() : undefined
-    if (values.json) {
+    if (wantJson) {
       json(io, cost ? { ...detail, cost } : detail)
       return 0
     }
@@ -276,13 +286,79 @@ const resume: CommandSpec = {
 
 const kill: CommandSpec = {
   path: 'sandbox kill',
-  summary: 'Delete a sandbox and everything in it. Idempotent.',
-  usage: 'corevelos sandbox kill <id>',
+  summary: 'Delete one sandbox by ID, or bulk-kill all sandboxes matching --metadata K=V.',
+  usage:
+    'corevelos sandbox kill (<id> | --metadata K=V [--metadata K=V]... [--project <proj_id>] [--state running|paused] [--dry-run]) [--json | --format json|table]',
   needsCredential: true,
   async run(argv, io) {
-    if (argv.length !== 1) throw new CliError('sandbox kill requires one id.')
-    const id = requireId(argv, 'sandbox kill')
+    const { positionals, values } = parseArgs({
+      args: [...argv],
+      options: {
+        metadata: { type: 'string', multiple: true },
+        project: { type: 'string' },
+        state: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        limit: { type: 'string' },
+        json: { type: 'boolean' },
+        format: { type: 'string' },
+      },
+      allowPositionals: true,
+    })
+    if (values.format !== undefined && values.format !== 'json' && values.format !== 'table') {
+      throw new CliError('--format must be "json" or "table".')
+    }
+    const wantJson = Boolean(values.json) || values.format === 'json'
+    const metadataEntries = values.metadata ?? []
+    if (metadataEntries.length > 0) {
+      if (positionals.length > 0) {
+        throw new CliError('Pass either a sandbox <id> or --metadata K=V for bulk kill, not both.')
+      }
+      const metadata: Record<string, string> = {}
+      for (const entry of metadataEntries) {
+        for (const pair of entry.split(',')) {
+          if (!pair) continue
+          const sep = pair.indexOf('=')
+          if (sep <= 0) throw new CliError(`Invalid --metadata pair "${pair}"; expected KEY=VALUE.`)
+          metadata[pair.slice(0, sep)] = pair.slice(sep + 1)
+        }
+      }
+      if (Object.keys(metadata).length === 0) {
+        throw new CliError('Bulk kill requires at least one KEY=VALUE metadata filter.')
+      }
+      const result = await Sandbox.bulkKill({
+        metadata,
+        projectId: values.project,
+        state: SandboxStateSchema.optional().parse(values.state),
+        dryRun: Boolean(values['dry-run']),
+        limit: numberFlag(values, 'limit'),
+      })
+      if (wantJson) {
+        json(io, result)
+        return result.failed.length > 0 ? 1 : 0
+      }
+      if (result.dryRun) {
+        printLine(io, `dry-run: ${result.matched} sandbox${result.matched === 1 ? '' : 'es'} matched`)
+        for (const id of result.sandboxIds) printLine(io, id)
+        return 0
+      }
+      printLine(
+        io,
+        `killed ${result.killed} of ${result.matched} matched sandbox${result.matched === 1 ? '' : 'es'}${result.failed.length ? ` (${result.failed.length} failed)` : ''}`,
+      )
+      for (const failure of result.failed) {
+        io.err(`failed ${failure.sandboxId}: [${failure.code}] ${failure.message}\n`)
+      }
+      return result.failed.length > 0 ? 1 : 0
+    }
+    if (positionals.length !== 1) {
+      throw new CliError('sandbox kill requires one <id> or --metadata K=V.')
+    }
+    const id = requireId(positionals, 'sandbox kill')
     await Sandbox.connect(id).kill()
+    if (wantJson) {
+      json(io, { status: 'killed', sandboxId: id })
+      return 0
+    }
     printLine(io, `killed ${id}`)
     return 0
   },

@@ -24,6 +24,20 @@ export function createRequestSchemas(limits: ContractLimits) {
         envs: EnvsSchema.optional(),
         network: SandboxNetworkPolicySchema.optional(),
         volumeMounts: VolumeMountListSchema.optional(),
+        cpu: z
+            .number()
+            .int()
+            .min(1000)
+            .max(64000)
+            .refine((v) => v % 1000 === 0, 'cpu must be a whole vCPU multiple in millicores (e.g. 2000, 4000)')
+            .optional(),
+        memory: z
+            .number()
+            .int()
+            .min(128)
+            .max(262144)
+            .refine((v) => v % 128 === 0, 'memory must be a 128 MiB multiple')
+            .optional(),
         backend: StorageBackendSchema.optional(),
         restartPolicy: RestartPolicySchema.optional(),
         restartBackoff: RestartBackoffSchema.optional(),
@@ -35,6 +49,8 @@ export function createRequestSchemas(limits: ContractLimits) {
         autoResume: z
             .boolean()
             .optional(),
+        idleTimeoutSeconds: z.number().int().min(1).max(86_400).optional(),
+        pausedTtlSeconds: z.number().int().min(0).max(90 * 86_400).optional(),
         exposure: z
             .enum(['public', 'restricted'])
             .default('restricted'),
@@ -183,11 +199,13 @@ export const IdempotencyKeySchema = z
     .min(8)
     .max(255);
 const MetadataFilterSchema = z
-    .string()
-    .max(2048)
+    .union([z.string().max(2048), z.array(z.string().max(512)).max(32)])
     .transform((value, ctx) => {
+    const rawParts = Array.isArray(value)
+        ? value.flatMap((entry) => entry.split(','))
+        : value.split(',');
     const pairs: Record<string, string> = {};
-    for (const part of value.split(',')) {
+    for (const part of rawParts) {
         if (part.length === 0)
             continue;
         const separator = part.indexOf('=');
@@ -202,6 +220,21 @@ const MetadataFilterSchema = z
     }
     return pairs;
 });
+export const CreateSnapshotBodySchema = z
+    .object({
+    name: z.string().min(1).max(256).regex(/^(?!tpl-|snap-)/, 'Snapshot names must not start with tpl- or snap-').optional(),
+    mode: SnapshotModeSchema.optional(),
+    backend: z.string().min(1).max(64).optional(),
+    ttlSeconds: z.number().int().min(0).max(365 * 86_400).optional(),
+})
+    .strict();
+export const AttachSandboxVolumeBodySchema = z
+    .object({
+    volumeId: z.string().min(1).max(128),
+    path: GuestPathSchema.refine((p) => p !== '/', 'Mount path must be below "/"'),
+    readOnly: z.boolean().default(false),
+})
+    .strict();
 export const ListSandboxesQuerySchema = z
     .object({
     state: SandboxStateSchema.optional(),
@@ -210,13 +243,78 @@ export const ListSandboxesQuerySchema = z
     limit: z
         .union([z.number().int(), z.string().regex(/^\d+$/, 'limit must be a whole number')])
         .transform((value) => Number(value))
-        .pipe(z.number().int().positive().max(100))
+        .pipe(z.number().int().positive().max(200))
         .default(50),
     nextToken: z
         .string()
         .min(1)
         .max(512)
         .optional(),
+})
+    .strict();
+export const BulkKillSandboxesBodySchema = z
+    .object({
+    metadata: z
+        .record(z.string().min(1).max(256), z.string().max(1024))
+        .refine((entries) => Object.keys(entries).length >= 1 && Object.keys(entries).length <= 32, {
+        message: 'At least one metadata key=value filter (and at most 32) is required for bulk kill.',
+    }),
+    projectId: ProjectIdSchema.optional(),
+    state: SandboxStateSchema.optional(),
+    dryRun: z.boolean().default(false),
+    limit: z.number().int().min(1).max(1000).default(500),
+})
+    .strict();
+export const ListSandboxGroupsQuerySchema = z
+    .object({
+    groupBy: z.string().min(1).max(128).default('run_id'),
+    projectId: ProjectIdSchema.optional(),
+    state: SandboxStateSchema.optional(),
+    limit: z
+        .union([z.number().int(), z.string().regex(/^\d+$/, 'limit must be a whole number')])
+        .transform((value) => Number(value))
+        .pipe(z.number().int().min(1).max(200))
+        .default(50),
+})
+    .strict();
+const INTERNAL_CONTROL_PORTS = new Set([49983, 49999]);
+export const PreviewPortSchema = z
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .refine((port) => !INTERNAL_CONTROL_PORTS.has(port), {
+    message: 'Internal sandbox agent ports (49983, 49999) cannot be exposed as preview URLs.',
+});
+export const CreatePreviewTokenBodySchema = z
+    .object({
+    port: PreviewPortSchema,
+    ttlSeconds: z.number().int().min(60).max(86_400).default(900),
+})
+    .strict();
+export const SandboxBrowserTokenScopeSchema = z.enum(['exec', 'pty', 'files', 'ports']);
+export const CreateSandboxTokenBodySchema = z
+    .object({
+    scopes: z
+        .array(SandboxBrowserTokenScopeSchema)
+        .min(1)
+        .max(4)
+        .transform((list) => [...new Set(list)]),
+    ttlSeconds: z.number().int().min(60).max(3600).default(900),
+    allowedPorts: z.array(PreviewPortSchema).max(16).optional(),
+})
+    .strict();
+export const WatchFilesQuerySchema = z
+    .object({
+    path: GuestPathSchema.default('/'),
+    recursive: z
+        .union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')])
+        .default(true),
+    pollIntervalMs: z
+        .union([z.number().int(), z.string().regex(/^\d+$/).transform(Number)])
+        .pipe(z.number().int().min(100).max(5000))
+        .default(500),
+    token: z.string().min(1).max(2048).optional(),
 })
     .strict();
 export const ListSnapshotsQuerySchema = z

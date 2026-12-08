@@ -1,4 +1,4 @@
-import { StorageBackendSchema, TemplateQosSchema } from './runtime.js';
+import { StorageBackendSchema, TemplateLifecycleSchema, TemplateQosSchema } from './runtime.js';
 import { z } from 'zod';
 import { EgressTargetSchema } from './network.js';
 import { SandboxIdParamsSchema } from './primitives.js';
@@ -12,6 +12,7 @@ export type CreateTemplateFromSandboxBody = z.infer<typeof CreateTemplateFromSan
 export const TemplateBuildCapabilitiesSchema = z.strictObject({
     sandboxCapture: z.boolean(),
     ociImport: z.boolean(),
+    ociGuestAgentInjection: z.boolean().optional(),
     capturePreservesMemory: z.literal(true),
 });
 export const TemplateSummarySchema = z.object({
@@ -78,11 +79,13 @@ export const CreateTemplateBodySchema = z
     backend: StorageBackendSchema.optional(),
     user: z.string().min(1).max(256).optional(),
     qos: TemplateQosSchema.optional(),
+    lifecycle: TemplateLifecycleSchema.optional(),
     image: z
         .string()
         .min(1)
         .max(512)
         .regex(/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/, 'must be an OCI image reference'),
+    injectGuestAgent: z.boolean().optional(),
     name: z
         .string()
         .min(1)
@@ -100,6 +103,8 @@ export const CreateTemplateBodySchema = z
         .min(128)
         .max(262144)
         .optional(),
+    maxCpu: z.number().int().min(1000).max(64000).optional(),
+    maxMemory: z.number().int().min(128).max(262144).optional(),
     writableLayerSize: z
         .string()
         .regex(/^[1-9][0-9]{0,4}[MG]$/, 'must be a size like "1G" or "512M"')
@@ -164,6 +169,14 @@ export const CreateTemplateBodySchema = z
     .refine((body) => body.memory === undefined || body.cpu !== undefined, {
     message: 'memory requires cpu',
     path: ['memory'],
+})
+    .refine((body) => body.maxCpu === undefined || body.cpu === undefined || body.maxCpu >= body.cpu, {
+    message: 'maxCpu must be greater than or equal to cpu',
+    path: ['maxCpu'],
+})
+    .refine((body) => body.maxMemory === undefined || body.memory === undefined || body.maxMemory >= body.memory, {
+    message: 'maxMemory must be greater than or equal to memory',
+    path: ['maxMemory'],
 })
     .refine((body) => body.registryPassword === undefined || body.registryUsername !== undefined, { message: 'registryPassword needs a registryUsername', path: ['registryPassword'] });
 export const RebuildTemplateBodySchema = z.object({}).strict();

@@ -50,6 +50,12 @@ export const SandboxDetailSchema = SandboxSchema.extend({
         .int()
         .optional(),
     diskSizeMB: z.number().int().optional(),
+    errorReason: z.string().optional(),
+    idleTimeoutSeconds: z.number().int().positive().optional(),
+    pausedTtlSeconds: z.number().int().nonnegative().optional(),
+    pausedAt: z.string().optional(),
+    lastActivityAt: z.string().optional(),
+    lastWakeLatencyMs: z.number().int().nonnegative().optional(),
     clientId: z
         .string()
         .optional(),
@@ -86,6 +92,90 @@ export const ListSandboxesResponseSchema = z.object({
         .string()
         .optional(),
 });
+export const BulkKillFailureSchema = z.object({
+    sandboxId: z.string(),
+    code: z.string(),
+    message: z.string(),
+});
+export const BulkKillSandboxesResponseSchema = z.object({
+    matched: z.number().int().nonnegative(),
+    killed: z.number().int().nonnegative(),
+    sandboxIds: z.array(z.string()),
+    failed: z.array(BulkKillFailureSchema),
+    dryRun: z.boolean(),
+});
+export const SandboxQuotaSummaryResponseSchema = z.object({
+    observedAt: z.string().datetime(),
+    running: z.number().int().nonnegative(),
+    paused: z.number().int().nonnegative(),
+    pausing: z.number().int().nonnegative(),
+    maxActiveMachines: z.number().int().positive(),
+    maxPausedMachines: z.number().int().positive().optional(),
+    allocatedCpuMilli: z.number().int().nonnegative(),
+    allocatedMemoryMib: z.number().int().nonnegative(),
+    burnRateMicrosPerHour: z.number().int().nonnegative(),
+    tierId: z.string().optional(),
+    currency: z.string().default('USD'),
+});
+export const SandboxGroupSummarySchema = z.object({
+    groupKey: z.string(),
+    groupValue: z.string(),
+    running: z.number().int().nonnegative(),
+    paused: z.number().int().nonnegative(),
+    pausing: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+    earliestStartedAt: z.string(),
+    elapsedSeconds: z.number().int().nonnegative(),
+    estimatedCostMicros: z.number().int().nonnegative(),
+    burnRateMicrosPerHour: z.number().int().nonnegative(),
+    projectIds: z.array(z.string()),
+});
+export const ListSandboxGroupsResponseSchema = z.object({
+    groupBy: z.string(),
+    observedAt: z.string().datetime(),
+    availableKeys: z.array(z.string()),
+    groups: z.array(SandboxGroupSummarySchema),
+    totalSandboxes: z.number().int().nonnegative(),
+});
+export const CreatePreviewTokenResponseSchema = z.object({
+    sandboxId: z.string(),
+    port: z.number().int().min(1).max(65535),
+    token: z.string(),
+    url: z.string().url(),
+    expiresAt: z.string().datetime(),
+    exposure: SandboxExposureSchema,
+});
+export const CreateSandboxTokenResponseSchema = z.object({
+    sandboxId: z.string(),
+    token: z.string(),
+    scopes: z.array(z.enum(['exec', 'pty', 'files', 'ports'])),
+    allowedPorts: z.array(z.number().int().min(1).max(65535)).optional(),
+    expiresAt: z.string().datetime(),
+});
+export const FileWatchEventSchema = z.discriminatedUnion('type', [
+    z.object({
+        type: z.literal('ready'),
+        path: z.string(),
+        timestamp: z.string().datetime(),
+    }),
+    z.object({
+        type: z.literal('change'),
+        event: z.enum(['create', 'write', 'remove', 'rename']),
+        path: z.string(),
+        entryType: z.enum(['file', 'dir', 'other']).optional(),
+        size: z.number().int().nonnegative().optional(),
+        timestamp: z.string().datetime(),
+    }),
+    z.object({
+        type: z.literal('heartbeat'),
+        timestamp: z.string().datetime(),
+    }),
+    z.object({
+        type: z.literal('error'),
+        message: z.string(),
+        timestamp: z.string().datetime(),
+    }),
+]);
 export const RunCommandResponseSchema = z.object({
     stdout: z.string(),
     stderr: z.string(),
@@ -135,6 +225,7 @@ export const CreateSnapshotResponseSchema = z.object({
     names: z.array(z.string()).optional(),
     backend: z.string().optional(),
     remoteStatus: z.string().optional(),
+    expiresAt: z.string().nullable().optional(),
 });
 export const RollbackResponseSchema = z.object({
     status: z.literal('restored'),
@@ -185,6 +276,7 @@ export const SnapshotListItemSchema = z.object({
     updatedAt: z.string().optional(),
     backend: z.string().optional(),
     remoteStatus: z.string().optional(),
+    expiresAt: z.string().nullable().optional(),
 });
 export const ListSnapshotsResponseSchema = z.object({
     snapshots: z.array(SnapshotListItemSchema),

@@ -12,10 +12,17 @@ export { CorevelosApiError, CorevelosContractError, CorevelosClient } from './cl
 export type { CorevelosClientOptions } from './client.js'
 export { Sandbox } from './sandbox.js'
 export { NEVER_TIMEOUT } from './contract/index.js'
-export type { SandboxCreateOptions, SandboxListOptions, RunCodeOptions } from './sandbox.js'
+export type {
+  ClientInput,
+  SandboxBulkKillOptions,
+  SandboxCreateOptions,
+  SandboxListGroupsOptions,
+  SandboxListOptions,
+  RunCodeOptions,
+} from './sandbox.js'
 export { Commands, Files, Pty } from './modules.js'
 export type { RunOptions, RunResult, ListOptions, PtySessionOptions, PtySessionEvents } from './modules.js'
-export { Templates, Volumes, Snapshots, Billing, Keys, getHealth, getLimits } from './account.js'
+export { Templates, Volumes, Snapshots, Billing, Keys, Tenants, getHealth, getLimits } from './account.js'
 export type { BillingPeriod } from './account.js'
 export {
   Webhooks,
@@ -42,6 +49,18 @@ export type {
   SandboxDto,
   SandboxDetailDto,
   ListSandboxesResponse,
+  BulkKillSandboxesResponse,
+  SandboxQuotaSummaryResponse,
+  SandboxGroupSummary,
+  ListSandboxGroupsResponse,
+  CreatePreviewTokenResponse,
+  CreateSandboxTokenResponse,
+  SandboxBrowserTokenScope,
+  FileWatchEvent,
+  TenantQuotaRecord,
+  TenantUsageSummary,
+  ListProjectTenantsResponse,
+  UpsertTenantQuotaBody,
   RunCommandResponse,
   RunCodeResponse as RunCodeResult,
   ExecutionResult,
@@ -106,4 +125,4 @@ export type { z }
 export { Auth } from './auth.js'
 export { Projects, Organizations } from './workspaces.js'
 
-export type { SnapshotMode, StorageBackend, RestartPolicy, RestartBackoff, RestartStatus, LivenessProbe, TemplateQos } from './contract/index.js'
+export type { SnapshotMode, StorageBackend, RestartPolicy, RestartBackoff, RestartStatus, LivenessProbe, TemplateQos, TemplateLifecycle, TemplateLifecycleHook, TemplateLifecycleExec } from './contract/index.js'

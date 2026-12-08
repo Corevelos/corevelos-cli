@@ -1,7 +1,7 @@
 /** Invocation-local clients: concurrent invocations never mutate process.env. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { CorevelosClient, Sandbox as SdkSandbox } from './vendor/sdk/index.js'
-import type { CorevelosClientOptions, SandboxCreateOptions, SandboxListOptions } from './vendor/sdk/index.js'
+import type { CorevelosClientOptions, SandboxBulkKillOptions, SandboxCreateOptions, SandboxListOptions } from './vendor/sdk/index.js'
 
 export interface CliRuntime {
   env: Record<string, string | undefined>
@@ -30,4 +30,6 @@ export const Sandbox = {
     }),
   list: (options: SandboxListOptions = {}) =>
     SdkSandbox.list({ ...options, client: runtime.getStore()?.clientOptions }),
+  bulkKill: (options: SandboxBulkKillOptions) =>
+    SdkSandbox.bulkKill({ ...options, client: runtime.getStore()?.clientOptions }),
 }
