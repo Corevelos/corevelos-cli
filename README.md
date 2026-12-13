@@ -22,6 +22,19 @@ corevelos sandbox kill --metadata run_id=eval-42 --dry-run --format json
 corevelos sandbox kill --metadata run_id=eval-42 --format json
 ```
 
+## Agent Skills
+
+Install the 10 bundled Corevelos [Agent Skills](https://agentskills.io) offline (zero credentials required):
+
+```sh
+corevelos skills list --json
+corevelos skills install                  # Project-local .agents/skills/
+corevelos skills install --global         # Machine-wide ~/.agents/skills/
+corevelos skills install --agent claude --agent cursor --agent opencode --dry-run --json
+```
+
+`corevelos mcp start` also serves all 10 bundled skills directly over MCP using `SEP-2640` (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, `skill://` resources) plus `list_skills` / `get_skill` fallback tools. Alternatively, install directly via `npx skills add Corevelos/skills`.
+
 Use `corevelos mcp config --client claude`, `--client cursor`, or `--client vscode` to generate local MCP configuration.
 The CLI bundles the standalone MCP bridge and vendored public SDK so it installs with zero runtime dependencies.
 

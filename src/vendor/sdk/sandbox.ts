@@ -120,7 +120,7 @@ function sandboxPath(sandboxId: string, suffix = ''): string {
 }
 
 export interface SandboxCreateOptions extends Pick<CreateSandboxBody,
-  'backend' | 'restartPolicy' | 'restartBackoff' | 'livenessProbe' | 'autoPauseMemory' | 'cpu' | 'memory'> {
+  'backend' | 'restartPolicy' | 'restartBackoff' | 'livenessProbe' | 'autoPauseMemory' | 'cpu' | 'memory' | 'rootfsSize'> {
   /** Template id or name. Omitted means the deployment default. */
   template?: string
   /** Requested lifetime in seconds; NEVER_TIMEOUT (-1) is unlimited while funded. */
@@ -709,6 +709,7 @@ export class Sandbox {
       ...(options.autoPauseMemory === undefined ? {} : { autoPauseMemory: options.autoPauseMemory }),
       ...(options.cpu === undefined ? {} : { cpu: options.cpu }),
       ...(options.memory === undefined ? {} : { memory: options.memory }),
+      ...(options.rootfsSize === undefined ? {} : { rootfsSize: options.rootfsSize }),
     })
     // Auto-generate an Idempotency-Key when omitted so automatic 429/503 retries
     // during high-concurrency bursts never double-boot a MicroVM.

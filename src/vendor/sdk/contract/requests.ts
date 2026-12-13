@@ -6,6 +6,23 @@ import { SandboxNetworkPolicySchema } from './network.js';
 import { VolumeMountListSchema } from './volumes.js';
 import { ProjectIdSchema } from './projects.js';
 import { boundedIntegerParam, EnvsSchema, GuestPathSchema, MetadataSchema, RunCodeLanguageSchema, SandboxStateSchema } from './primitives.js';
+const ROOTFS_UNIT_MIB: Readonly<Record<string, bigint>> = {
+    Mi: 1n,
+    Gi: 1024n,
+    Ti: 1024n * 1024n,
+    Pi: 1024n * 1024n * 1024n,
+};
+const MAX_ROOTFS_MIB = 1024n * 1024n * 1024n;
+export function parseRootfsSizeMib(value: string): number | undefined {
+    const match = /^([1-9]\d*)(Mi|Gi|Ti|Pi)$/.exec(value);
+    if (!match) return undefined;
+    const mib = BigInt(match[1]!) * ROOTFS_UNIT_MIB[match[2]!]!;
+    if (mib < 512n || mib > MAX_ROOTFS_MIB || mib % 512n !== 0n) return undefined;
+    return Number(mib);
+}
+function isValidRootfsSize(value: string): boolean {
+    return parseRootfsSizeMib(value) !== undefined;
+}
 export function createRequestSchemas(limits: ContractLimits) {
     const sandboxLifetime = z.coerce.number().int().pipe(z.union([
         z.literal(-1),
@@ -37,6 +54,12 @@ export function createRequestSchemas(limits: ContractLimits) {
             .min(128)
             .max(262144)
             .refine((v) => v % 128 === 0, 'memory must be a 128 MiB multiple')
+            .optional(),
+        rootfsSize: z
+            .string()
+            .min(3)
+            .max(24)
+            .refine(isValidRootfsSize, 'rootfsSize must be a Kubernetes quantity multiple of 512Mi up to 1Pi (e.g. "2560Mi", "4Gi", "20Gi")')
             .optional(),
         backend: StorageBackendSchema.optional(),
         restartPolicy: RestartPolicySchema.optional(),

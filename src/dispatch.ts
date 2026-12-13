@@ -21,6 +21,7 @@ import { configuredEndpoint, endpoint, SessionStore } from './session.js'
 import { mcpCommands } from './commands/mcp.js'
 import { sandboxCommands } from './commands/sandboxes.js'
 import { hostingCommands } from './commands/hosting.js'
+import { skillsCommands } from './commands/skills.js'
 
 /** The complete executable catalog; also the sole input to help and completion. */
 export const COMMANDS: readonly CommandSpec[] = [
@@ -55,6 +56,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...observabilityCommands,
   ...storageCommands,
   ...mcpCommands,
+  ...skillsCommands,
 ]
 
 /** Longest command path, for aligned help output. */
@@ -76,6 +78,7 @@ const HELP_SECTIONS = [
       template: 'Build and manage OCI sandbox templates.',
       volume: 'Manage persistent volumes.',
       mcp: 'Start the MCP server and configure agent clients.',
+      skills: 'List and install bundled Corevelos Agent Skills.',
     },
   },
   {
@@ -202,6 +205,17 @@ export async function runCli(
   try {
     const env = options.env ?? process.env
     if (['completion', 'version'].includes(matched.spec.path)) return await matched.spec.run(matched.rest, io)
+    if (['skills list', 'skills install'].includes(matched.spec.path)) {
+      return await runtime.run(
+        {
+          env,
+          configDir: options.configDir,
+          signal: options.signal,
+          clientOptions: { apiBaseUrl: 'https://api.corevelos.com', apiKey: null },
+        },
+        () => matched.spec.run(matched.rest, io),
+      )
+    }
     const apiBaseUrl =
       matched.spec.path === 'auth configure' ? endpoint({}) : await configuredEndpoint(env, options.configDir)
     const store = new SessionStore(apiBaseUrl, env, options.configDir)
