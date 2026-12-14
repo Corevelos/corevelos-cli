@@ -34,6 +34,16 @@ export const lifecycleCommands = [
     },
   ),
   command(
+    'sandbox rollback',
+    'Roll a running sandbox back to a snapshot in place.',
+    'corevelos sandbox rollback <id> <snapshotId>',
+    async (argv, io) => {
+      const [id, snapshotId] = positional(args(argv).positionals, 2, 'Expected <id> <snapshotId>.')
+      json(io, await Sandbox.connect(id!).rollback(snapshotId!, runtime.getStore()?.signal))
+      return 0
+    },
+  ),
+  command(
     'snapshot delete',
     'Reclaim an unreferenced snapshot.',
     'corevelos snapshot delete <snapshotId>',

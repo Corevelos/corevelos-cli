@@ -7,8 +7,10 @@ import { Auth, CorevelosApiError, CorevelosClient } from './vendor/sdk/index.js'
 import { AuthSessionSchema, type AuthSession } from './vendor/sdk/contract/index.js'
 import { CliError } from './cli.js'
 
+const DEFAULT_API_BASE_URL = 'https://api.corevelos.com'
+
 export function endpoint(env: Record<string, string | undefined>): string {
-  const url = new URL(env.COREVELOS_API_URL ?? 'https://api.corevelos.com')
+  const url = new URL(env.COREVELOS_API_URL ?? DEFAULT_API_BASE_URL)
   if (url.username || url.password || url.search || url.hash)
     throw new CliError('COREVELOS_API_URL must have no credentials, query or fragment.')
   if (
@@ -24,7 +26,7 @@ export async function configuredEndpoint(
   configDir?: string,
 ): Promise<string> {
   if (env.COREVELOS_API_URL) return endpoint(env)
-  const store = new SessionStore('http://127.0.0.1:8787', env, configDir)
+  const store = new SessionStore(DEFAULT_API_BASE_URL, env, configDir)
   try {
     const info = await lstat(join(store.dir, 'config.json'))
     if (!info.isFile() || info.isSymbolicLink()) throw new CliError('CLI config must be a regular file.')
