@@ -281,7 +281,31 @@ export { type TenantUsageSummary } from './tenants.js';
 export { TenantUsageSummarySchema } from './tenants.js';
 export { type UpsertTenantQuotaBody } from './tenants.js';
 export { UpsertTenantQuotaBodySchema } from './tenants.js';
-export { WatchFilesQuerySchema } from './requests.js';
+export { WatchFilesQuerySchema, RootfsSizeSchema, parseRootfsSizeMib, formatRootfsSizeMib } from './requests.js';
 export { parseRetryAfterMs } from './retryAfter.js';
 export { defaultRequestSchemas } from './client-types.js';
 export { isApiKeyToken } from './apiKeys.js';
+export { type BillingResourceType } from './billing.js';
+export { type EffectiveLimits } from './limits.js';
+export * from './databases.js';
+export {
+  CatalogAppIdSchema,
+  CatalogDeploymentSchema,
+  HostedCatalogSchema,
+  HostedGitHubRepositoryNameSchema,
+  HostedPortSuggestionRequestSchema,
+  HostedPortSuggestionSchema,
+  HostedDomainSchema,
+  ResizeHostedServiceSchema,
+  ResizeHostedServiceResponseSchema,
+  ResolveHostedImageRequestSchema,
+  ResolveHostedImageResponseSchema,
+  HostedPublicGitHubRepoSchema,
+  DeployCatalogAppSchema,
+  type ResizeHostedService,
+  type ResizeHostedServiceResponse,
+  type ResolveHostedImageRequest,
+  type ResolveHostedImageResponse,
+  type HostedPublicGitHubRepo,
+  type DeployCatalogApp,
+} from './hosting.js';

@@ -138,10 +138,11 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
       env: cleanEnv,
     })
     const catalog = JSON.parse(listed.stdout)
-    assert.equal(catalog.skills.length, 10)
+    assert.equal(catalog.skills.length, 11)
     assert.ok(catalog.skills.some(s => s.name === 'corevelos' && s.uri === 'skill://corevelos/SKILL.md'))
+    assert.ok(catalog.skills.some(s => s.name === 'corevelos-databases'))
     const totalFiles = catalog.skills.reduce((sum, s) => sum + s.files.length, 0)
-    assert.equal(totalFiles, 21)
+    assert.equal(totalFiles, 23)
 
     const dryRun = await exec(
       process.execPath,
@@ -150,7 +151,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     )
     const drySummary = JSON.parse(dryRun.stdout)
     assert.equal(drySummary.dryRun, true)
-    assert.equal(drySummary.installed.length, 10)
+    assert.equal(drySummary.installed.length, 11)
     await assert.rejects(lstat(join(workDir, '.agents', 'skills')))
 
     const first = await exec(
@@ -165,7 +166,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     )
     const firstSummary = JSON.parse(first.stdout)
     assert.equal(firstSummary.scope, 'project')
-    assert.equal(firstSummary.installed.length, 10)
+    assert.equal(firstSummary.installed.length, 11)
     assert.equal(firstSummary.updated.length, 0)
     assert.equal(firstSummary.unchanged.length, 0)
 
@@ -190,7 +191,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     const secondSummary = JSON.parse(second.stdout)
     assert.equal(secondSummary.installed.length, 0)
     assert.equal(secondSummary.updated.length, 0)
-    assert.equal(secondSummary.unchanged.length, 10)
+    assert.equal(secondSummary.unchanged.length, 11)
 
     const globalRun = await exec(
       process.execPath,
@@ -241,13 +242,13 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
       capabilities: {},
       clientInfo: { name: 'cli-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.2.0')
+    assert.equal(init.result.serverInfo.version, '1.3.0')
     assert.ok('io.modelcontextprotocol/skills' in init.result.capabilities.extensions)
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 
     const list = await rpc(2, 'skills/list', {})
     assert.equal(list.result.resultType, 'complete')
-    assert.equal(list.result.skills.length, 10)
+    assert.equal(list.result.skills.length, 11)
 
     const firstSkill = list.result.skills[0]
     const firstRes = firstSkill.resources[0]

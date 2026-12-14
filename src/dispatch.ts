@@ -19,9 +19,10 @@ import { authCommands } from './commands/auth.js'
 import { runtime, type CliRuntime } from './runtime.js'
 import { configuredEndpoint, endpoint, SessionStore } from './session.js'
 import { mcpCommands } from './commands/mcp.js'
+import { skillsCommands } from './commands/skills.js'
 import { sandboxCommands } from './commands/sandboxes.js'
 import { hostingCommands } from './commands/hosting.js'
-import { skillsCommands } from './commands/skills.js'
+import { databaseCommands } from './commands/databases.js'
 
 /** The complete executable catalog; also the sole input to help and completion. */
 export const COMMANDS: readonly CommandSpec[] = [
@@ -49,6 +50,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...authCommands,
   ...workspaceCommands,
   ...sandboxCommands,
+  ...databaseCommands,
   ...hostingCommands,
   ...lifecycleCommands,
   ...executionCommands,
@@ -62,20 +64,22 @@ export const COMMANDS: readonly CommandSpec[] = [
 /** Longest command path, for aligned help output. */
 const PATH_WIDTH = Math.max(...COMMANDS.map((command) => command.path.length))
 
-/** Root help is an overview; --all lists all supported actions. */
+/** Root help is an overview; --all lists the 35 supported actions. */
 const HELP_SECTIONS = [
   {
     title: 'sandbox and development commands',
     groups: {
       auth: 'Sign in, select an organization and configure the endpoint.',
-      workspace: 'List accessible workspaces.',
+      workspace: 'List accessible workspaces and projects.',
       sandbox: 'Create, inspect, connect and manage sandbox lifecycle.',
-      hosting: 'Deploy hosted services and manage releases and rollback.',
+      database: 'Provision and manage Managed PostgreSQL 17 databases.',
+      hosting: 'Deploy hosted services and manage releases, sizing and rollback.',
+      limits: 'Read deployment and workspace VM lifetime limits.',
       exec: 'Run a shell command in a sandbox.',
       files: 'Upload and download sandbox files.',
       snapshot: 'Create, list and delete sandbox snapshots.',
       preview: 'Get a preview URL for a sandbox port.',
-      template: 'Build and manage OCI sandbox templates.',
+      template: 'Build, capture, alias and manage sandbox templates.',
       volume: 'Manage persistent volumes.',
       mcp: 'Start the MCP server and configure agent clients.',
       skills: 'List and install bundled Corevelos Agent Skills.',
@@ -204,7 +208,8 @@ export async function runCli(
   }
   try {
     const env = options.env ?? process.env
-    if (['completion', 'version'].includes(matched.spec.path)) return await matched.spec.run(matched.rest, io)
+    if (['completion', 'version'].includes(matched.spec.path))
+      return await matched.spec.run(matched.rest, io)
     if (['skills list', 'skills install'].includes(matched.spec.path)) {
       return await runtime.run(
         {

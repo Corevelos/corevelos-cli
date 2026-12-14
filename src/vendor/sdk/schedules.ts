@@ -15,7 +15,14 @@
  * horizon (a February 31st) is refused at create.
  */
 import { ListScheduleJobRunsSchema, ListSchedulesResponseSchema, ScheduleJobRunSchema, ScheduleSchema, defaultRequestSchemas } from './contract/index.js'
-import type { ListSchedulesResponse, Schedule, ScheduleJob, SandboxNetworkPolicyInput, VolumeMountInputRaw } from './contract/index.js'
+import type {
+  CreateSandboxBody,
+  ListSchedulesResponse,
+  Schedule,
+  ScheduleJob,
+  SandboxNetworkPolicyInput,
+  VolumeMountInputRaw,
+} from './contract/index.js'
 
 import type { CorevelosClient } from './client.js'
 
@@ -30,13 +37,18 @@ function schedulePath(scheduleId: string): string {
  * minus the create-only per-call concerns (idempotency key, signal): a fire is
  * the control plane acting on a stored body, not this client retrying.
  */
-export interface ScheduledSandboxOptions {
+export interface ScheduledSandboxOptions extends Pick<
+  CreateSandboxBody,
+  'backend' | 'restartPolicy' | 'restartBackoff' | 'livenessProbe' | 'autoPauseMemory' | 'cpu' | 'memory' | 'rootfsSize'
+> {
   /** Template id or name. Omitted means the deployment default. */
   template?: string
   /** Wall-clock lifetime in seconds before reclamation (or pause, with `autoPause`). */
   timeoutSeconds?: number
   /** Labels carried on every read. Only your keys come back as yours. */
   metadata?: Record<string, string>
+  /** Target project id when creating from a multi-project session credential. */
+  projectId?: string
   /** Environment applied to every execution in the sandbox. */
   envs?: Record<string, string>
   /** Layer-7 egress policy, applied the moment the fired sandbox is running. */
@@ -47,6 +59,10 @@ export interface ScheduledSandboxOptions {
   autoPause?: boolean
   /** Wake on inbound traffic. Requires `autoPause: true`. */
   autoResume?: boolean
+  /** Auto-pause after this many seconds of inactivity (requires `autoPause: true`). */
+  idleTimeoutSeconds?: number
+  /** Auto-delete after remaining paused for this many seconds (0 disables). */
+  pausedTtlSeconds?: number
   /** Who can reach the fired sandbox's ports from outside the guest. */
   exposure?: 'public' | 'restricted'
 }
@@ -57,11 +73,22 @@ const toCreateBody = (options: ScheduledSandboxOptions) =>
     ...(options.template === undefined ? {} : { template: options.template }),
     ...(options.timeoutSeconds === undefined ? {} : { timeoutSeconds: options.timeoutSeconds }),
     ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
+    ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
     ...(options.envs === undefined ? {} : { envs: options.envs }),
     ...(options.network === undefined ? {} : { network: options.network }),
     ...(options.volumeMounts === undefined ? {} : { volumeMounts: options.volumeMounts }),
+    ...(options.cpu === undefined ? {} : { cpu: options.cpu }),
+    ...(options.memory === undefined ? {} : { memory: options.memory }),
+    ...(options.rootfsSize === undefined ? {} : { rootfsSize: options.rootfsSize }),
+    ...(options.backend === undefined ? {} : { backend: options.backend }),
+    ...(options.restartPolicy === undefined ? {} : { restartPolicy: options.restartPolicy }),
+    ...(options.restartBackoff === undefined ? {} : { restartBackoff: options.restartBackoff }),
+    ...(options.livenessProbe === undefined ? {} : { livenessProbe: options.livenessProbe }),
+    ...(options.autoPauseMemory === undefined ? {} : { autoPauseMemory: options.autoPauseMemory }),
     ...(options.autoPause === undefined ? {} : { autoPause: options.autoPause }),
     ...(options.autoResume === undefined ? {} : { autoResume: options.autoResume }),
+    ...(options.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: options.idleTimeoutSeconds }),
+    ...(options.pausedTtlSeconds === undefined ? {} : { pausedTtlSeconds: options.pausedTtlSeconds }),
     ...(options.exposure === undefined ? {} : { exposure: options.exposure }),
   })
 

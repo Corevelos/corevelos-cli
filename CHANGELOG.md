@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (2026-12-14)
+
+- Added 21 `corevelos database *` commands for Managed PostgreSQL 17 (`list`, `create`, `get`, `update`, `delete`, `pause`, `resume`, `archive`, `branch`, `connection-string`, `rotate-password`, `backups`, `backup-create`, `restore`, `extensions`, `extension-enable`, `extension-disable`, `tables`, `query`, `metrics`, `logs`) with default credential redaction (`--show-password` opt-in).
+- Added `corevelos limits`, `corevelos sandbox timeout`, `corevelos sandbox attach-volume`, new `sandbox create` compute/disk/idle flags (`--cpu`, `--memory`, `--rootfs-size`, `--backend cubestor`, `--idle-timeout-seconds`, `--paused-ttl-seconds`, `--timeout-seconds=-1`), honest hard-cap vs unlimited deadline rendering, expanded `hosting *` commands (`get`, `delete`, `resize`, `resolve-image`, `catalog`, `deploy-catalog`), and `template prepare-docker` / `docker-status`.
+- Synced vendored public SDK (`1.3.0`), vendored `@corevelos/mcp-server` (`1.3.0` with `databases` group), and all 11 canonical Agent Skills (23 files, including `corevelos-databases`).
+
 ## 1.2.0 (2026-12-12)
 
 - Added offline, non-interactive `corevelos skills list [--json]` and `corevelos skills install [--global] [--dir <path>] [--agent ...] [--skill ...] [--dry-run] [--force] [--json]` commands backed by the 10 bundled canonical Corevelos Agent Skills (`skills/`).

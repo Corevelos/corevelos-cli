@@ -20,11 +20,16 @@ corevelos sandbox list --metadata run_id=eval-42 --limit 200 --format json
 # Preview or execute bulk cleanup by metadata
 corevelos sandbox kill --metadata run_id=eval-42 --dry-run --format json
 corevelos sandbox kill --metadata run_id=eval-42 --format json
+
+# Provision and query a Managed PostgreSQL 17 database (passwords redacted by default)
+corevelos database create app-prod --cpu-milli 1000 --memory-mib 2048 --storage-mib 5120
+corevelos database query <databaseId> "SELECT 1 AS ok" --read-only
+corevelos database connection-string <databaseId> --show-password
 ```
 
 ## Agent Skills
 
-Install the 10 bundled Corevelos [Agent Skills](https://agentskills.io) offline (zero credentials required):
+Install all 11 bundled Corevelos [Agent Skills](https://agentskills.io) (including `corevelos-databases`) offline (zero credentials required):
 
 ```sh
 corevelos skills list --json
@@ -33,7 +38,7 @@ corevelos skills install --global         # Machine-wide ~/.agents/skills/
 corevelos skills install --agent claude --agent cursor --agent opencode --dry-run --json
 ```
 
-`corevelos mcp start` also serves all 10 bundled skills directly over MCP using `SEP-2640` (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, `skill://` resources) plus `list_skills` / `get_skill` fallback tools. Alternatively, install directly via `npx skills add Corevelos/skills`.
+`corevelos mcp start` also serves all 11 bundled skills directly over MCP using `SEP-2640` (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, `skill://` resources) plus `list_skills` / `get_skill` fallback tools. Alternatively, install directly via `npx skills add Corevelos/skills`.
 
 Use `corevelos mcp config --client claude`, `--client cursor`, or `--client vscode` to generate local MCP configuration.
 The CLI bundles the standalone MCP bridge and vendored public SDK so it installs with zero runtime dependencies.

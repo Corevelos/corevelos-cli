@@ -72,6 +72,8 @@ function withClient(options: CorevelosClientOptions): CorevelosClient {
   return new Client(options)
 }
 
+export type TemplateBuildCapabilities = z.infer<typeof contract.TemplateBuildCapabilitiesSchema>
+
 // ── Templates ───────────────────────────────────────────────────────────────
 
 /**
@@ -376,7 +378,7 @@ export class Billing {
     options: BillingPeriod & {
       openedByKeyId?: string
       meter?: 'vcpu' | 'memory' | 'storage'
-      resourceType?: 'sandbox' | 'volume' | 'snapshot'
+      resourceType?: 'sandbox' | 'volume' | 'snapshot' | 'template' | 'database_backup'
       resourceId?: string
       status?: 'open' | 'closed' | 'all'
       limit?: number
@@ -480,7 +482,7 @@ export class Keys {
   async selfUsageIntervals(
     options: BillingPeriod & {
       meter?: 'vcpu' | 'memory' | 'storage'
-      resourceType?: 'sandbox' | 'volume' | 'snapshot'
+      resourceType?: 'sandbox' | 'volume' | 'snapshot' | 'template' | 'database_backup'
       resourceId?: string
       status?: 'open' | 'closed' | 'all'
       limit?: number
@@ -525,8 +527,8 @@ export async function getHealth(options: { apiBaseUrl?: string; signal?: AbortSi
 }
 
 /** The execution, upload and download ceilings enforced by this deployment. */
-export function getLimits(client: CorevelosClient) {
-  return client.request(contract.LimitsResponseSchema, { path: '/api/v1/limits' })
+export function getLimits(client: CorevelosClient, signal?: AbortSignal) {
+  return client.request(contract.LimitsResponseSchema, { path: '/api/v1/limits', signal })
 }
 
 // ── Per-tenant (`metadata.tenant_id`) Quotas & Attribution ──────────────────

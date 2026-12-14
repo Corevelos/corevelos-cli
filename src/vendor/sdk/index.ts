@@ -11,7 +11,9 @@ import type { z } from 'zod'
 export { CorevelosApiError, CorevelosContractError, CorevelosClient } from './client.js'
 export type { CorevelosClientOptions } from './client.js'
 export { Sandbox } from './sandbox.js'
-export { NEVER_TIMEOUT } from './contract/index.js'
+export { NEVER_TIMEOUT, RootfsSizeSchema, parseRootfsSizeMib, formatRootfsSizeMib } from './contract/index.js'
+export { Databases, CURATED_POSTGRES_EXTENSIONS } from './databases.js'
+export type { ListDatabasesOptions } from './databases.js'
 export type {
   ClientInput,
   SandboxBulkKillOptions,
@@ -23,7 +25,7 @@ export type {
 export { Commands, Files, Pty } from './modules.js'
 export type { RunOptions, RunResult, ListOptions, PtySessionOptions, PtySessionEvents } from './modules.js'
 export { Templates, Volumes, Snapshots, Billing, Keys, Tenants, getHealth, getLimits } from './account.js'
-export type { BillingPeriod } from './account.js'
+export type { BillingPeriod, TemplateBuildCapabilities } from './account.js'
 export {
   Webhooks,
   verifyWebhookSignature,
@@ -81,10 +83,14 @@ export type {
   TemplateBuildJob,
   TemplateBuildStatus,
   TemplateBuildLogs,
+  DockerTemplatePreparation,
+  CreateTemplateFromSandboxBody,
+  EffectiveLimits,
   Volume,
   VolumeDetail,
   ListVolumesResponse,
   BillingAccount,
+  BillingResourceType,
   RateCard,
   UsageSummary,
   UsageBreakdown,
@@ -117,6 +123,51 @@ export type {
   HostedRailpackInfo,
   HostedEnvironment,
   HostedEnvironmentPatch,
+  ResizeHostedService,
+  ResizeHostedServiceResponse,
+  ResolveHostedImageRequest,
+  ResolveHostedImageResponse,
+  HostedPublicGitHubRepo,
+  DeployCatalogApp,
+  ManagedDatabaseEngine,
+  ManagedDatabaseVersion,
+  ManagedDatabaseState,
+  ManagedDatabaseBackupType,
+  ManagedDatabaseBackupStatus,
+  CuratedPostgresExtension,
+  CreateDatabaseBody,
+  CreateDatabaseBodyInput,
+  UpdateDatabaseBody,
+  BranchDatabaseBody,
+  CreateDatabaseBackupBody,
+  RestoreDatabaseBody,
+  EnableDatabaseExtensionBody,
+  RunDatabaseQueryBody,
+  ListDatabaseTableRowsQuery,
+  InsertTableRowBody,
+  UpdateTableRowBody,
+  DeleteTableRowBody,
+  DatabaseConnectionInfo,
+  DatabasePolicySummary,
+  ManagedDatabaseSummary,
+  ManagedDatabaseDetail,
+  ListDatabasesResponse,
+  DeleteDatabaseResponse,
+  DatabaseBackup,
+  ListDatabaseBackupsResponse,
+  DatabaseExtension,
+  ListDatabaseExtensionsResponse,
+  DatabaseColumn,
+  DatabaseIndex,
+  DatabaseTableSummary,
+  ListDatabaseTablesResponse,
+  DatabaseTableDetail,
+  DatabaseQueryColumn,
+  DatabaseQueryResult,
+  ListDatabaseTableRowsResponse,
+  DatabaseTableMutationResponse,
+  DatabaseMetrics,
+  DatabaseLogsResponse,
 } from './contract/index.js'
 
 export type { KeyUsageIntervals } from './account.js'

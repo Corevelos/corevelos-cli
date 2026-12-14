@@ -3,7 +3,7 @@
  *
  * This module speaks E2B's *call shapes* over the Corevelos engine: a customer
  * with an existing `@e2b/code-interpreter` integration changes one import line
- * (`'@e2b/code-interpreter'` → `'@corevelos/sdk/e2b'`) and their code runs
+ * (`'@e2b/code-interpreter'` → `'corevelos/e2b'`) and their code runs
  * against this platform. It is translation, nothing more — every method
  * forwards to the Corevelos core (`..`), which owns the transport, auth,
  * validation and billing attribution.
@@ -19,7 +19,7 @@
  * - E2B's quirks are absorbed HERE (`betaPause` is E2B's name; our pause is
  *   first-class) so their breaking changes never cascade into the core.
  * - Corevelos-only surfaces (billing, per-key usage) are not disguised as E2B
- *   anything — reach them from the core entry, `@corevelos/sdk`.
+ *   anything — reach them from the core entry, `corevelos`.
  * - E2B's error classes (`SandboxNotFoundError`, …) are NOT emulated: errors
  *   stay the core's typed `CorevelosApiError`, branchable on `error.code` —
  *   faking another vendor's error taxonomy would be fabricating behavior.

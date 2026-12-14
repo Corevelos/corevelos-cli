@@ -1,6 +1,6 @@
-import { jsonFile, entries, boolFlag, json, numberFlag } from '../args.js'
-import { defaultRequestSchemas, LivenessProbeSchema, RestartPolicySchema, SandboxNetworkPolicySchema, SandboxStateSchema, StorageBackendSchema } from '../vendor/sdk/contract/index.js'
-import { Sandbox, runtime } from '../runtime.js'
+import { jsonFile, entries, boolFlag, json, numberFlag, args, command, noArgs, positional } from '../args.js'
+import { defaultRequestSchemas, LivenessProbeSchema, RestartPolicySchema, SandboxNetworkPolicySchema, SandboxStateSchema, StorageBackendSchema, type SandboxDto } from '../vendor/sdk/contract/index.js'
+import { Sandbox, client, runtime } from '../runtime.js'
 /**
  * Sandbox commands: create, list, inspect, lifecycle, exec, snapshots,
  * preview URLs.
@@ -13,9 +13,40 @@ import { Sandbox, runtime } from '../runtime.js'
  */
 import { parseArgs } from 'node:util'
 
-import { Snapshots } from '../vendor/sdk/index.js'
+import { Snapshots, getLimits } from '../vendor/sdk/index.js'
 
 import { CliError, printLine, type CommandSpec } from '../cli.js'
+
+function parseHardMaxLifetimeSeconds(
+  metadata: Readonly<Record<string, string>> | undefined,
+): number | undefined {
+  const raw = metadata?.['corevelos.hard_max_lifetime_seconds']
+  if (raw === undefined) return undefined
+  const parsed = Number(raw)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function effectiveSandboxEndAt(
+  sandbox: Pick<SandboxDto, 'timeoutSeconds' | 'endAt' | 'startedAt' | 'metadata'>,
+): string | undefined {
+  const hardMax = parseHardMaxLifetimeSeconds(sandbox.metadata)
+  const startedMs = Date.parse(sandbox.startedAt)
+  const hardEndMs = hardMax !== undefined && Number.isFinite(startedMs) ? startedMs + hardMax * 1000 : Number.NaN
+  if (sandbox.timeoutSeconds === -1) {
+    return Number.isFinite(hardEndMs) ? new Date(hardEndMs).toISOString() : undefined
+  }
+  const existingEndMs = sandbox.endAt !== undefined ? Date.parse(sandbox.endAt) : Number.NaN
+  if (Number.isFinite(hardEndMs) && (!Number.isFinite(existingEndMs) || existingEndMs > hardEndMs)) {
+    return new Date(hardEndMs).toISOString()
+  }
+  return sandbox.endAt
+}
+
+function isEffectiveUnlimited(
+  sandbox: Pick<SandboxDto, 'timeoutSeconds' | 'endAt' | 'startedAt' | 'metadata'>,
+): boolean {
+  return sandbox.timeoutSeconds === -1 && parseHardMaxLifetimeSeconds(sandbox.metadata) === undefined
+}
 
 function requireId(argv: readonly string[], what: string): string {
   const id = argv[0]
@@ -42,13 +73,19 @@ const create: CommandSpec = {
   path: 'sandbox create',
   summary: 'Create a sandbox and print its id.',
   usage:
-    'corevelos sandbox create [--template <id>] [--project <proj_id>] [--timeout-seconds <n|-1>] [--exposure public|restricted] [--auto-pause true|false] [--idempotency-key <key>] [--auto-resume true|false] [--metadata K=V] [--volume id:/path] [--network <json-file>] [--backend xfs|s3|jfs] [--restart-policy Never|OnFailure|Always] [--liveness-probe <json-file>] [--spec <json-file>] [--verbose] [--show-token] [--env K=V]...',
+    'corevelos sandbox create [--template <id>] [--project <proj_id>] [--cpu <millicores>] [--memory <MiB>] [--rootfs-size <size>] [--timeout-seconds <n|-1>] [--idle-timeout-seconds <n>] [--paused-ttl-seconds <n>] [--auto-pause-memory true] [--exposure public|restricted] [--auto-pause true|false] [--idempotency-key <key>] [--auto-resume true|false] [--metadata K=V] [--volume id:/path[:ro]] [--network <json-file>] [--backend xfs|s3|jfs|cubestor] [--restart-policy Never|OnFailure|Always] [--liveness-probe <json-file>] [--spec <json-file>] [--verbose] [--show-token] [--env K=V]...',
   needsCredential: true,
   async run(argv, io) {
     const { values } = parseArgs({
       args: [...argv],
       options: {
         spec: { type: 'string' },
+        cpu: { type: 'string' },
+        memory: { type: 'string' },
+        'rootfs-size': { type: 'string' },
+        'idle-timeout-seconds': { type: 'string' },
+        'paused-ttl-seconds': { type: 'string' },
+        'auto-pause-memory': { type: 'string' },
         metadata: { type: 'string', multiple: true },
         volume: { type: 'string', multiple: true },
         network: { type: 'string' },
@@ -100,16 +137,50 @@ const create: CommandSpec = {
     if (timeoutSeconds !== undefined && (!Number.isInteger(timeoutSeconds) || (timeoutSeconds !== -1 && timeoutSeconds <= 0))) {
       throw new CliError(`--timeout-seconds must be -1 (unlimited while funded) or a positive integer.`)
     }
+    const cpu = values.cpu === undefined ? undefined : Number(values.cpu)
+    if (cpu !== undefined && (!Number.isInteger(cpu) || cpu < 1000 || cpu > 64000 || cpu % 1000 !== 0)) {
+      throw new CliError('--cpu must be a whole vCPU multiple in millicores between 1000 and 64000 (e.g. 2000, 4000).')
+    }
+    const memory = values.memory === undefined ? undefined : Number(values.memory)
+    if (memory !== undefined && (!Number.isInteger(memory) || memory < 128 || memory > 262144 || memory % 128 !== 0)) {
+      throw new CliError('--memory must be a 128 MiB multiple between 128 and 262144 (e.g. 2048, 4096).')
+    }
+    const rootfsSize = values['rootfs-size']
+    if (rootfsSize !== undefined) {
+      const check = defaultRequestSchemas.CreateSandboxBodySchema.shape.rootfsSize.safeParse(rootfsSize)
+      if (!check.success) {
+        throw new CliError(`--rootfs-size must be a Kubernetes quantity multiple of 512Mi (e.g. "10Gi", "20Gi"), got "${rootfsSize}".`)
+      }
+    }
+    const idleTimeoutSeconds = numberFlag(values, 'idle-timeout-seconds', 1)
+    const pausedTtlSeconds = numberFlag(values, 'paused-ttl-seconds', 0)
+    const autoPauseMemoryFlag = boolFlag(values, 'auto-pause-memory')
+    if (autoPauseMemoryFlag === false) {
+      throw new CliError('--auto-pause-memory only accepts true (omit it to use the default pause behavior).')
+    }
+    const autoPauseMemory: true | undefined = autoPauseMemoryFlag
 
     const spec = values.spec
       ? defaultRequestSchemas.CreateSandboxBodySchema.parse(await jsonFile(values.spec))
       : {}
     const volumeMounts = (values.volume ?? []).map((value) => {
       const separator = value.indexOf(':')
-      if (separator < 1) throw new CliError('--volume requires VOLUME_ID:/absolute/path.')
+      if (separator < 1) throw new CliError('--volume requires VOLUME_ID:/absolute/path[:ro].')
+      const name = value.slice(0, separator)
+      let rest = value.slice(separator + 1)
+      let readOnly: boolean | undefined
+      if (rest.endsWith(':ro')) {
+        rest = rest.slice(0, -3)
+        readOnly = true
+      } else if (rest.endsWith(':rw')) {
+        rest = rest.slice(0, -3)
+        readOnly = false
+      }
+      if (!rest.startsWith('/')) throw new CliError('--volume mount path must be an absolute guest path.')
       return {
-        name: value.slice(0, separator),
-        path: value.slice(separator + 1),
+        name,
+        path: rest,
+        ...(readOnly === undefined ? {} : { readOnly }),
       }
     })
     const sandbox = await Sandbox.create({
@@ -124,7 +195,13 @@ const create: CommandSpec = {
       ...(values['auto-resume'] === undefined ? {} : { autoResume: boolFlag(values, 'auto-resume') }),
       ...(values.template === undefined ? {} : { template: values.template }),
       ...(values.project === undefined ? {} : { projectId: values.project }),
+      ...(cpu === undefined ? {} : { cpu }),
+      ...(memory === undefined ? {} : { memory }),
+      ...(rootfsSize === undefined ? {} : { rootfsSize }),
       ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
+      ...(idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds }),
+      ...(pausedTtlSeconds === undefined ? {} : { pausedTtlSeconds }),
+      ...(autoPauseMemory === undefined ? {} : { autoPauseMemory }),
       ...(values.exposure === undefined ? {} : { exposure: values.exposure }),
       ...(values.backend === undefined ? {} : { backend: StorageBackendSchema.parse(values.backend) }),
       ...(values['restart-policy'] === undefined ? {} : { restartPolicy: RestartPolicySchema.parse(values['restart-policy']) }),
@@ -193,7 +270,12 @@ const list: CommandSpec = {
       return 0
     }
     for (const sandbox of page.sandboxes) {
-      const deadline = sandbox.timeoutSeconds === -1 ? '  unlimited while funded' : sandbox.endAt === undefined ? '' : `  ends ${sandbox.endAt}`
+      const endAt = effectiveSandboxEndAt(sandbox)
+      const deadline = isEffectiveUnlimited(sandbox)
+        ? '  unlimited while funded'
+        : endAt === undefined
+          ? ''
+          : `  ends ${endAt}`
       printLine(io, `${sandbox.sandboxId}  ${sandbox.state.padEnd(8)}  ${sandbox.template}${deadline}`)
     }
     return 0
@@ -228,8 +310,9 @@ const get: CommandSpec = {
     printLine(io, `state:       ${detail.state}`)
     printLine(io, `template:    ${detail.template}`)
     printLine(io, `started at:  ${detail.startedAt}`)
-    if (detail.timeoutSeconds === -1) printLine(io, 'lifetime:    unlimited while funded')
-    else if (detail.endAt !== undefined) printLine(io, `ends at:     ${detail.endAt}`)
+    const effectiveEndAt = effectiveSandboxEndAt(detail)
+    if (isEffectiveUnlimited(detail)) printLine(io, 'lifetime:    unlimited while funded')
+    else if (effectiveEndAt !== undefined) printLine(io, `ends at:     ${effectiveEndAt}`)
     // The recorded disposition, when there is one: what the deadline will do
     // is the question `get` exists to answer. Absent means this control plane
     // never saw the create — printed as nothing rather than a guess.
@@ -238,6 +321,7 @@ const get: CommandSpec = {
     }
     if (detail.cpuCount !== undefined) printLine(io, `vCPUs:       ${detail.cpuCount}`)
     if (detail.memoryMB !== undefined) printLine(io, `memory (MB): ${detail.memoryMB}`)
+    if (detail.diskSizeMB !== undefined) printLine(io, `disk (MB):   ${detail.diskSizeMB}`)
     if (cost) {
       const micros = BigInt(cost.subtotalMicros)
       const amount = `${micros / 1_000_000n}.${String(micros % 1_000_000n).padStart(6, '0')}`
@@ -517,15 +601,64 @@ const preview: CommandSpec = {
   },
 }
 
+const timeoutCmd = command(
+  'sandbox timeout',
+  'Replace remaining sandbox lifetime in seconds (or -1 for unlimited where permitted).',
+  'corevelos sandbox timeout <id> <seconds|-1>',
+  async (argv, io) => {
+    const [id, rawSeconds] = positional(args(argv).positionals, 2, 'Expected <id> <seconds|-1>.')
+    const seconds = Number(rawSeconds)
+    if (!Number.isInteger(seconds) || (seconds !== -1 && seconds <= 0)) {
+      throw new CliError('seconds must be -1 (unlimited while funded) or a positive integer.')
+    }
+    await Sandbox.connect(id!).setTimeout(seconds, runtime.getStore()?.signal)
+    json(io, { sandboxId: id, timeoutSeconds: seconds, updated: true })
+    return 0
+  },
+)
+
+const attachVolumeCmd = command(
+  'sandbox attach-volume',
+  'Hot-attach an existing persistent volume into a running sandbox.',
+  'corevelos sandbox attach-volume <id> <volumeId> <guestPath> [--read-only]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { 'read-only': 'boolean' })
+    const [id, volumeId, path] = positional(positionals, 3, 'Expected <id> <volumeId> <guestPath>.')
+    if (!path!.startsWith('/')) throw new CliError('guestPath must be an absolute Linux path.')
+    await Sandbox.connect(id!).attachVolume({
+      volumeId: volumeId!,
+      path: path!,
+      readOnly: values['read-only'] === true,
+      signal: runtime.getStore()?.signal,
+    })
+    json(io, { attached: true, sandboxId: id, volumeId, path, readOnly: values['read-only'] === true })
+    return 0
+  },
+)
+
+const limitsCmd = command(
+  'limits',
+  'Read deployment execution, payload, and caller-scoped VM lifetime ceilings.',
+  'corevelos limits',
+  async (argv, io) => {
+    noArgs(argv)
+    json(io, await getLimits(client(), runtime.getStore()?.signal))
+    return 0
+  },
+)
+
 export const sandboxCommands: readonly CommandSpec[] = [
   create,
   list,
   get,
   pause,
   resume,
+  timeoutCmd,
+  attachVolumeCmd,
   kill,
   exec,
   snapshotCreate,
   snapshotList,
   preview,
+  limitsCmd,
 ]
