@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.2 (2026-12-16)
+
+- Send `X-Corevelos-Client: corevelos-cli/1.3.2` and `User-Agent` headers on all CLI commands and auth requests, and `corevelos-mcp/1.3.1` on embedded `corevelos mcp start` calls.
+- Synced vendored public SDK (`1.3.1`) and vendored `@corevelos/mcp-server` (`1.3.1`).
+
+## 1.3.1 (2026-12-14)
+
+- Added `corevelos sandbox rollback` command and defaulted `configuredEndpoint` to `https://api.corevelos.com`.
+
 ## 1.3.0 (2026-12-14)
 
 - Added 21 `corevelos database *` commands for Managed PostgreSQL 17 (`list`, `create`, `get`, `update`, `delete`, `pause`, `resume`, `archive`, `branch`, `connection-string`, `rotate-password`, `backups`, `backup-create`, `restore`, `extensions`, `extension-enable`, `extension-disable`, `tables`, `query`, `metrics`, `logs`) with default credential redaction (`--show-password` opt-in).

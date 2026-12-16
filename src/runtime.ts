@@ -11,25 +11,32 @@ export interface CliRuntime {
   terminal?: { input: typeof process.stdin; output: typeof process.stdout }
   openBrowser?: (url: string, signal?: AbortSignal) => Promise<void>
 }
+const CLI_CLIENT_TAG = 'corevelos-cli/1.3.2'
+
+function cliClientOptions(overrides?: CorevelosClientOptions): CorevelosClientOptions {
+  return {
+    clientTag: CLI_CLIENT_TAG,
+    ...runtime.getStore()?.clientOptions,
+    ...overrides,
+  }
+}
+
 export const runtime = new AsyncLocalStorage<CliRuntime>()
 export function client(): CorevelosClient {
-  return new CorevelosClient(runtime.getStore()?.clientOptions)
+  return new CorevelosClient(cliClientOptions())
 }
 // Preserve the existing handlers' vocabulary while binding every client to the
 // invocation's endpoint and credential, including the long-running MCP server.
 export const Sandbox = {
   connect: (id: string, options: CorevelosClientOptions = {}) =>
-    SdkSandbox.connect(id, {
-      ...runtime.getStore()?.clientOptions,
-      ...options,
-    }),
+    SdkSandbox.connect(id, cliClientOptions(options)),
   create: (options: SandboxCreateOptions = {}) =>
     SdkSandbox.create({
       ...options,
-      client: runtime.getStore()?.clientOptions,
+      client: cliClientOptions(),
     }),
   list: (options: SandboxListOptions = {}) =>
-    SdkSandbox.list({ ...options, client: runtime.getStore()?.clientOptions }),
+    SdkSandbox.list({ ...options, client: cliClientOptions() }),
   bulkKill: (options: SandboxBulkKillOptions) =>
-    SdkSandbox.bulkKill({ ...options, client: runtime.getStore()?.clientOptions }),
+    SdkSandbox.bulkKill({ ...options, client: cliClientOptions() }),
 }

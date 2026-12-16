@@ -242,7 +242,7 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
       capabilities: {},
       clientInfo: { name: 'cli-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.3.0')
+    assert.equal(init.result.serverInfo.version, '1.3.1')
     assert.ok('io.modelcontextprotocol/skills' in init.result.capabilities.extensions)
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 

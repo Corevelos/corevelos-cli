@@ -82,6 +82,8 @@ export interface CorevelosClientOptions {
   retryBaseDelayMs?: number
   /** Maximum backoff delay in ms per retry attempt (default 15_000). */
   retryMaxDelayMs?: number
+  /** Optional `X-Corevelos-Client` / `User-Agent` tag (defaults to `corevelos-sdk-ts/1.3.1`). */
+  clientTag?: string
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -89,6 +91,7 @@ const DEFAULT_BASE_URL = 'https://api.corevelos.com'
 const DEFAULT_MAX_RETRIES = 4
 const DEFAULT_RETRY_BASE_DELAY_MS = 250
 const DEFAULT_RETRY_MAX_DELAY_MS = 15_000
+export const DEFAULT_SDK_CLIENT_TAG = 'corevelos-sdk-ts/1.3.1'
 
 export class CorevelosClient {
   readonly apiBaseUrl: string
@@ -100,6 +103,7 @@ export class CorevelosClient {
   private readonly maxRetries: number
   private readonly retryBaseDelayMs: number
   private readonly retryMaxDelayMs: number
+  private readonly clientTag: string
 
   constructor(options: CorevelosClientOptions = {}) {
     const base = new URL(options.apiBaseUrl ?? process.env.COREVELOS_API_URL ?? DEFAULT_BASE_URL)
@@ -117,6 +121,7 @@ export class CorevelosClient {
     this.maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES)
     this.retryBaseDelayMs = Math.max(10, options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS)
     this.retryMaxDelayMs = Math.max(this.retryBaseDelayMs, options.retryMaxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS)
+    this.clientTag = options.clientTag?.trim() || DEFAULT_SDK_CLIENT_TAG
     if (this.apiKey !== undefined && this.apiKey.length === 0) {
       throw new Error('Corevelos API key is set to an empty string. Pass a real key or unset it.')
     }
@@ -188,6 +193,8 @@ export class CorevelosClient {
         method,
         redirect: 'error',
         headers: {
+          'x-corevelos-client': this.clientTag,
+          'user-agent': this.clientTag,
           ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(credential === undefined ? {} : { authorization: `Bearer ${credential}` }),
           ...(init.headers ?? {}),
@@ -282,8 +289,13 @@ export class CorevelosClient {
     const response = await this.fetch(url, {
       method: init.method ?? 'GET',
       redirect: 'error',
-      headers: { accept: 'text/event-stream', ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(credential === undefined ? {} : { authorization: `Bearer ${credential}` }) },
+      headers: {
+        'x-corevelos-client': this.clientTag,
+        'user-agent': this.clientTag,
+        accept: 'text/event-stream',
+        ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(credential === undefined ? {} : { authorization: `Bearer ${credential}` }),
+      },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       signal: this.defaultSignal
         ? AbortSignal.any([this.defaultSignal, ...(init.signal ? [init.signal] : [])])
@@ -308,7 +320,11 @@ export class CorevelosClient {
     const credential = this.credentialProvider ? await this.credentialProvider() : this.apiKey
     const response = await this.fetch(url, {
       redirect: 'error',
-      headers: credential === undefined ? {} : { authorization: `Bearer ${credential}` },
+      headers: {
+        'x-corevelos-client': this.clientTag,
+        'user-agent': this.clientTag,
+        ...(credential === undefined ? {} : { authorization: `Bearer ${credential}` }),
+      },
       signal: this.requestSignal(init.signal),
     })
     if (!response.ok) throw await toApiError(response)
@@ -348,6 +364,8 @@ export class CorevelosClient {
       method: 'POST',
       redirect: 'error',
       headers: {
+        'x-corevelos-client': this.clientTag,
+        'user-agent': this.clientTag,
         ...(credential === undefined ? {} : { authorization: `Bearer ${credential}` }),
         'content-type': 'application/octet-stream',
       },
