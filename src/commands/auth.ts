@@ -43,7 +43,7 @@ const login: CommandSpec = {
         apiBaseUrl: ctx.clientOptions.apiBaseUrl,
         timeoutMs: 15_000,
         apiKey: null,
-        clientTag: 'corevelos-cli/1.3.2',
+        clientTag: 'corevelos-cli/1.4.0',
       }),
     )
     const device = await auth.authorizeDevice(ctx.signal).catch((error: unknown) => {

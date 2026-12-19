@@ -82,7 +82,7 @@ export interface CorevelosClientOptions {
   retryBaseDelayMs?: number
   /** Maximum backoff delay in ms per retry attempt (default 15_000). */
   retryMaxDelayMs?: number
-  /** Optional `X-Corevelos-Client` / `User-Agent` tag (defaults to `corevelos-sdk-ts/1.3.1`). */
+  /** Optional `X-Corevelos-Client` / `User-Agent` tag (defaults to `corevelos-sdk-ts/1.4.0`). */
   clientTag?: string
 }
 
@@ -91,7 +91,7 @@ const DEFAULT_BASE_URL = 'https://api.corevelos.com'
 const DEFAULT_MAX_RETRIES = 4
 const DEFAULT_RETRY_BASE_DELAY_MS = 250
 const DEFAULT_RETRY_MAX_DELAY_MS = 15_000
-export const DEFAULT_SDK_CLIENT_TAG = 'corevelos-sdk-ts/1.3.1'
+export const DEFAULT_SDK_CLIENT_TAG = 'corevelos-sdk-ts/1.4.0'
 
 export class CorevelosClient {
   readonly apiBaseUrl: string

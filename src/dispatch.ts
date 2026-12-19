@@ -23,6 +23,7 @@ import { skillsCommands } from './commands/skills.js'
 import { sandboxCommands } from './commands/sandboxes.js'
 import { hostingCommands } from './commands/hosting.js'
 import { databaseCommands } from './commands/databases.js'
+import { byocCommands } from './commands/byoc.js'
 
 /** The complete executable catalog; also the sole input to help and completion. */
 export const COMMANDS: readonly CommandSpec[] = [
@@ -51,6 +52,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...workspaceCommands,
   ...sandboxCommands,
   ...databaseCommands,
+  ...byocCommands,
   ...hostingCommands,
   ...lifecycleCommands,
   ...executionCommands,
@@ -73,6 +75,7 @@ const HELP_SECTIONS = [
       workspace: 'List accessible workspaces and projects.',
       sandbox: 'Create, inspect, connect and manage sandbox lifecycle.',
       database: 'Provision and manage Managed PostgreSQL 17 databases.',
+      byoc: 'Connect and operate Self-Serve BYOC compute nodes and sandboxes.',
       hosting: 'Deploy hosted services and manage releases, sizing and rollback.',
       limits: 'Read deployment and workspace VM lifetime limits.',
       exec: 'Run a shell command in a sandbox.',

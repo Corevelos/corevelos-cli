@@ -11,7 +11,7 @@ export interface CliRuntime {
   terminal?: { input: typeof process.stdin; output: typeof process.stdout }
   openBrowser?: (url: string, signal?: AbortSignal) => Promise<void>
 }
-const CLI_CLIENT_TAG = 'corevelos-cli/1.3.2'
+const CLI_CLIENT_TAG = 'corevelos-cli/1.4.0'
 
 function cliClientOptions(overrides?: CorevelosClientOptions): CorevelosClientOptions {
   return {

@@ -14,6 +14,14 @@ export { Sandbox } from './sandbox.js'
 export { NEVER_TIMEOUT, RootfsSizeSchema, parseRootfsSizeMib, formatRootfsSizeMib } from './contract/index.js'
 export { Databases, CURATED_POSTGRES_EXTENSIONS } from './databases.js'
 export type { ListDatabasesOptions } from './databases.js'
+export { Byoc } from './byoc.js'
+export type {
+  ByocPricingPreviewInput,
+  CreateByocEnrollmentTokenInput,
+  CreateByocSandboxInput,
+  ByocRunCommandInput,
+} from './byoc.js'
+export { ByocCloudProviderSchema } from './contract/index.js'
 export type {
   ClientInput,
   SandboxBulkKillOptions,
@@ -168,6 +176,45 @@ export type {
   DatabaseTableMutationResponse,
   DatabaseMetrics,
   DatabaseLogsResponse,
+  ByocCloudProvider,
+  ByocBandId,
+  ByocNodeStatus,
+  ByocDiscountSource,
+  ByocInvoiceStatus,
+  ByocBandTierConfig,
+  ByocVolumeTierConfig,
+  ByocPricingConfig,
+  ByocPricingPreviewQuery,
+  ByocBandClassification,
+  ByocPricingPreviewResponse,
+  ByocBillingSettings,
+  CreateByocEnrollmentTokenBody,
+  ByocEnrollmentTokenSummary,
+  CreateByocEnrollmentTokenResponse,
+  ListByocEnrollmentTokensResponse,
+  ByocPendingReband,
+  ByocNodePricingSnapshot,
+  ByocNode,
+  ByocNodeDailyActivity,
+  ByocNodeEvent,
+  UpdateByocNodeBody,
+  ListByocNodesResponse,
+  ByocSandbox,
+  ByocNodeDetailResponse,
+  CreateByocSandboxBody,
+  ListByocSandboxesQuery,
+  ListByocSandboxesResponse,
+  ByocRunCommandBody,
+  ByocRunCommandResponse,
+  ByocNodeTemplatesResponse,
+  ByocInvoiceLineSegment,
+  ByocInvoiceLine,
+  ByocInvoice,
+  ListByocInvoicesResponse,
+  ByocEligibilityReason,
+  ByocEligibilityUnlockedVia,
+  ByocEligibility,
+  ByocSummaryResponse,
 } from './contract/index.js'
 
 export type { KeyUsageIntervals } from './account.js'

@@ -242,7 +242,7 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
       capabilities: {},
       clientInfo: { name: 'cli-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.3.1')
+    assert.equal(init.result.serverInfo.version, '1.4.0')
     assert.ok('io.modelcontextprotocol/skills' in init.result.capabilities.extensions)
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 
@@ -263,5 +263,173 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
   } finally {
     child.stdin.end()
     child.kill()
+  }
+})
+
+test('built CLI exercises corevelos byoc commands and sends corevelos-cli/1.4.0 header', async () => {
+  const now = '2026-12-19T00:00:00.000Z'
+  const seenTags = []
+  const pricingConfig = {
+    currency: 'USD',
+    bands: [{ id: 'xs', label: 'XS', maxVcpuThreads: 4, maxRamGib: 16, monthlyMicros: 5_000_000 }],
+    overflowUnitVcpuThreads: 128,
+    overflowUnitRamGib: 512,
+    overflowUnitMonthlyMicros: 90_000_000,
+    freeSlotsPerOrg: 1,
+    freeEligibleBands: ['xs'],
+    freeRequiresCard: true,
+    volumeTiers: [{ minNodeSlot: 1, maxNodeSlot: 10, discountPct: 0, label: 'Nodes 1–10' }],
+    includedExtras: {
+      unlimitedVmsPerNode: true,
+      perSecondChargeMicros: 0,
+      storageExtraMicros: 0,
+      egressExtraMicros: 0,
+      pausedExtraMicros: 0,
+    },
+  }
+  const invoice = {
+    id: 'inv_1',
+    subjectId: 'org_1',
+    billingMonth: '2026-12',
+    currency: 'USD',
+    status: 'draft',
+    isLivePreview: true,
+    daysInMonth: 31,
+    cardOnFile: true,
+    freeNodeId: 'node_1',
+    enterpriseDiscountPct: null,
+    grossMicros: 5_000_000,
+    discountMicros: 5_000_000,
+    netMicros: 0,
+    lines: [],
+    finalizedAt: null,
+    paidAt: null,
+    createdAt: now,
+    updatedAt: now,
+  }
+  const sandbox = {
+    sandboxId: 'sbx_byoc_cli',
+    subjectId: 'org_1',
+    ownerSub: 'user_1',
+    projectId: null,
+    nodeId: 'node_1',
+    nodeName: 'hetzner-1',
+    templateId: 'base',
+    state: 'running',
+    cpuMilli: 2000,
+    memoryMb: 1024,
+    rootfsSize: null,
+    exposure: 'restricted',
+    metadata: {},
+    startedAt: now,
+    endAt: null,
+    pausedAt: null,
+    terminatedAt: null,
+  }
+  const fixture = createServer(async (request, response) => {
+    seenTags.push(request.headers['x-corevelos-client'])
+    const chunks = []
+    for await (const c of request) chunks.push(c)
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null
+    const send = (status, data) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data))
+
+    if (request.url === '/api/v1/byoc/summary' && request.method === 'GET') {
+      send(200, {
+        subjectId: 'org_1',
+        enabled: true,
+        eligibility: {
+          eligible: true,
+          reason: 'eligible',
+          minLifetimePaidMicros: 20_000_000,
+          lifetimePaidMicros: 20_000_000,
+          remainingMicros: 0,
+          paidBalanceMicros: 20_000_000,
+          effectiveTierId: 'starter',
+          unlockedVia: 'paid_credits',
+        },
+        billingSettings: {
+          subjectId: 'org_1',
+          cardOnFile: true,
+          cardBrand: 'visa',
+          cardLast4: '4242',
+          cardVerifiedAt: now,
+          cardVerificationSource: 'billing',
+          enterpriseDiscountPct: null,
+          enterpriseNotes: null,
+          freeSlotAvailable: true,
+          freeSlotNodeId: null,
+          updatedAt: now,
+        },
+        pricingConfig,
+        counts: {
+          totalNodes: 1,
+          onlineNodes: 1,
+          offlineNodes: 0,
+          drainingNodes: 0,
+          disconnectedNodes: 0,
+          activeSandboxes: 0,
+          totalVcpuThreads: 4,
+          totalRamGib: 16,
+        },
+        currentMonthInvoice: invoice,
+      })
+    } else if (request.url?.startsWith('/api/v1/byoc/pricing') && request.method === 'GET') {
+      send(200, {
+        config: pricingConfig,
+        classification: {
+          vcpuThreads: 4,
+          ramGib: 16,
+          vcpuBand: 'xs',
+          ramBand: 'xs',
+          band: 'xs',
+          bandLabel: 'XS',
+          multiplier: 1,
+          monthlyMicros: 5_000_000,
+          freeEligible: true,
+        },
+        proratedMicros: 5_000_000,
+        connectedDays: 31,
+        daysInMonth: 31,
+        estimatedEffectiveMonthlyMicros: 0,
+        estimatedDiscountPct: 100,
+        estimatedDiscountSource: 'free_tier',
+        wouldQualifyForFreeSlot: true,
+        cardOnFile: true,
+        enterpriseDiscountPct: null,
+        nextPaidSlot: 1,
+      })
+    } else if (request.url === '/api/v1/byoc/sandboxes' && request.method === 'POST') {
+      send(201, sandbox)
+    } else if (request.url === '/api/v1/byoc/sandboxes/sbx_byoc_cli/commands/run' && request.method === 'POST') {
+      send(200, { exitCode: 0, stdout: `cli-byoc:${body.command}\n`, stderr: '', durationMs: 2 })
+    } else if (request.url === '/api/v1/byoc/sandboxes/sbx_byoc_cli' && request.method === 'DELETE') {
+      send(200, { sandboxId: 'sbx_byoc_cli', killed: true })
+    } else {
+      response.writeHead(404).end()
+    }
+  }).listen(0, '127.0.0.1')
+  await once(fixture, 'listening')
+  try {
+    const env = { ...process.env, COREVELOS_API_KEY: 'dummy-token', COREVELOS_API_URL: 'http://127.0.0.1:' + fixture.address().port }
+    const sum = await exec(process.execPath, ['dist/corevelos.js', 'byoc', 'summary'], { env })
+    assert.match(sum.stdout, /available \(1 XS free\)/)
+
+    const price = await exec(process.execPath, ['dist/corevelos.js', 'byoc', 'pricing', '--vcpu', '4', '--ram', '16'], { env })
+    assert.match(price.stdout, /free XS org slot/)
+
+    const created = await exec(process.execPath, ['dist/corevelos.js', 'byoc', 'sandbox-create', '--node', 'node_1', '--json'], { env })
+    assert.equal(JSON.parse(created.stdout).sandboxId, 'sbx_byoc_cli')
+
+    const ran = await exec(process.execPath, ['dist/corevelos.js', 'byoc', 'sandbox-exec', 'sbx_byoc_cli', 'echo ok'], { env })
+    assert.equal(ran.stdout, 'cli-byoc:echo ok\n')
+
+    const killed = await exec(process.execPath, ['dist/corevelos.js', 'byoc', 'sandbox-kill', 'sbx_byoc_cli'], { env })
+    assert.equal(JSON.parse(killed.stdout).killed, true)
+
+    assert.ok(seenTags.length === 5)
+    assert.ok(seenTags.every(t => t === 'corevelos-cli/1.4.0'))
+  } finally {
+    fixture.closeAllConnections()
+    await new Promise(resolve => fixture.close(resolve))
   }
 })

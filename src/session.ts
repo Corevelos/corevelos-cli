@@ -169,7 +169,7 @@ export class SessionStore {
           apiBaseUrl: this.apiBaseUrl,
           timeoutMs: 15_000,
           apiKey: null,
-          clientTag: 'corevelos-cli/1.3.2',
+          clientTag: 'corevelos-cli/1.4.0',
         }),
       ).refresh(latest.refreshToken, organizationId, signal)
       if (
@@ -203,7 +203,7 @@ export class SessionStore {
             apiKey: session.accessToken,
             timeoutMs: 15_000,
             signal,
-            clientTag: 'corevelos-cli/1.3.2',
+            clientTag: 'corevelos-cli/1.4.0',
           }),
         ).logout()
       } catch (error) {

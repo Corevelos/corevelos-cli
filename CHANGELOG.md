@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 (2026-12-19)
+
+- Added 20 `corevelos byoc *` commands for Self-Serve BYOC Nodes (`summary`, `pricing`, `nodes`, `node`, `node-update`, `node-rotate-credential`, `node-disconnect`, `node-remove`, `token-create`, `tokens`, `token-revoke`, `invoices`, `sandboxes`, `sandbox-create`, `sandbox-exec`, `sandbox-read`, `sandbox-write`, `sandbox-pause`, `sandbox-resume`, `sandbox-kill`).
+- Synced vendored public SDK (`1.4.0`) and vendored `@corevelos/mcp-server` (`1.4.0` with 13 `byoc` MCP tools).
+- Bumped `X-Corevelos-Client` / `User-Agent` header to `corevelos-cli/1.4.0` and embedded MCP client tag to `corevelos-mcp/1.4.0`.
+
 ## 1.3.2 (2026-12-16)
 
 - Send `X-Corevelos-Client: corevelos-cli/1.3.2` and `User-Agent` headers on all CLI commands and auth requests, and `corevelos-mcp/1.3.1` on embedded `corevelos mcp start` calls.

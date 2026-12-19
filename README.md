@@ -25,6 +25,13 @@ corevelos sandbox kill --metadata run_id=eval-42 --format json
 corevelos database create app-prod --cpu-milli 1000 --memory-mib 2048 --storage-mib 5120
 corevelos database query <databaseId> "SELECT 1 AS ok" --read-only
 corevelos database connection-string <databaseId> --show-password
+
+# Inspect and operate Self-Serve BYOC Nodes and BYOC sandboxes
+corevelos byoc summary
+corevelos byoc pricing --vcpu 8 --ram 32
+corevelos byoc nodes
+corevelos byoc sandbox-create --node <nodeId> --template base
+corevelos byoc sandbox-exec <sandboxId> "uname -a"
 ```
 
 ## Agent Skills

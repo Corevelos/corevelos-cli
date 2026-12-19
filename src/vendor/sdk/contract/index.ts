@@ -288,6 +288,7 @@ export { isApiKeyToken } from './apiKeys.js';
 export { type BillingResourceType } from './billing.js';
 export { type EffectiveLimits } from './limits.js';
 export * from './databases.js';
+export * from './byoc.js';
 export {
   CatalogAppIdSchema,
   CatalogDeploymentSchema,
