@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 (2026-12-21)
+
+- Fixed `hosting github-port-suggestion` request payload to wrap GitHub source fields in `source: { kind: "github", ... }` and added `--builder`, `--dockerfile`, and `--command`.
+- Added `--installation-id`, `--auto-deploy`, `--pr-previews`, `--readiness-timeout-seconds`, and `--quiet` to `hosting deploy --github`.
+- Added `hosting watch` (streams build phases, Railpack packages, incremental build logs, live endpoint URL, and actionable failure hints), `--wait`/`--quiet` on `redeploy`/`rollback`/`retry-runtime`, `hosting previews`, `hosting source`, `hosting source-set --clear-*`, and `hosting build-logs --raw`.
+- Added full console-parity commands for sandboxes (`--restart-backoff`, `refresh`, `summary`, `groups`, `network-get`, `network-set`, `preview-token`, `token-create`, `ai-gateway`, `ai-gateway-set`), hosting (binding, private clients, custom domains, DNS Connect, `env-set`/`env-unset`, registries, GitHub discovery/connect/disconnect), and Managed PostgreSQL row CRUD (`table-rows`, `row-insert`, `row-update`, `row-delete`).
+- Synced vendored TypeScript SDK (`1.5.0`), vendored MCP server (`1.5.0`, 49 tools including 19 `hosting` tools), and all 13 canonical Agent Skills (26 files).
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-cli/1.5.0`.
+
 ## 1.4.0 (2026-12-19)
 
 - Added 20 `corevelos byoc *` commands for Self-Serve BYOC Nodes (`summary`, `pricing`, `nodes`, `node`, `node-update`, `node-rotate-credential`, `node-disconnect`, `node-remove`, `token-create`, `tokens`, `token-revoke`, `invoices`, `sandboxes`, `sandbox-create`, `sandbox-exec`, `sandbox-read`, `sandbox-write`, `sandbox-pause`, `sandbox-resume`, `sandbox-kill`).

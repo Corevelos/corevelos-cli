@@ -1,5 +1,17 @@
-import { jsonFile, entries, boolFlag, json, numberFlag, args, command, noArgs, positional } from '../args.js'
-import { defaultRequestSchemas, LivenessProbeSchema, RestartPolicySchema, SandboxNetworkPolicySchema, SandboxStateSchema, StorageBackendSchema, type SandboxDto } from '../vendor/sdk/contract/index.js'
+import { jsonFile, entries, boolFlag, json, numberFlag, args, command, noArgs, positional, textFlag } from '../args.js'
+import {
+  defaultRequestSchemas,
+  LivenessProbeSchema,
+  RestartBackoffSchema,
+  RestartPolicySchema,
+  SandboxBrowserTokenScopeSchema,
+  SandboxNetworkPolicySchema,
+  SandboxStateSchema,
+  StorageBackendSchema,
+  type SandboxDto,
+} from '../vendor/sdk/contract/index.js'
+import { z } from 'zod'
+const AiModelIdSchema = z.string().min(1).max(128)
 import { Sandbox, client, runtime } from '../runtime.js'
 /**
  * Sandbox commands: create, list, inspect, lifecycle, exec, snapshots,
@@ -73,7 +85,7 @@ const create: CommandSpec = {
   path: 'sandbox create',
   summary: 'Create a sandbox and print its id.',
   usage:
-    'corevelos sandbox create [--template <id>] [--project <proj_id>] [--cpu <millicores>] [--memory <MiB>] [--rootfs-size <size>] [--timeout-seconds <n|-1>] [--idle-timeout-seconds <n>] [--paused-ttl-seconds <n>] [--auto-pause-memory true] [--exposure public|restricted] [--auto-pause true|false] [--idempotency-key <key>] [--auto-resume true|false] [--metadata K=V] [--volume id:/path[:ro]] [--network <json-file>] [--backend xfs|s3|jfs|cubestor] [--restart-policy Never|OnFailure|Always] [--liveness-probe <json-file>] [--spec <json-file>] [--verbose] [--show-token] [--env K=V]...',
+    'corevelos sandbox create [--template <id>] [--project <proj_id>] [--cpu <millicores>] [--memory <MiB>] [--rootfs-size <size>] [--timeout-seconds <n|-1>] [--idle-timeout-seconds <n>] [--paused-ttl-seconds <n>] [--auto-pause-memory true] [--exposure public|restricted] [--auto-pause true|false] [--idempotency-key <key>] [--auto-resume true|false] [--metadata K=V] [--volume id:/path[:ro]] [--network <json-file>] [--backend xfs|s3|jfs|cubestor] [--restart-policy Never|OnFailure|Always] [--restart-backoff <json-file>] [--liveness-probe <json-file>] [--spec <json-file>] [--verbose] [--show-token] [--env K=V]...',
   needsCredential: true,
   async run(argv, io) {
     const { values } = parseArgs({
@@ -91,6 +103,7 @@ const create: CommandSpec = {
         network: { type: 'string' },
         backend: { type: 'string' },
         'restart-policy': { type: 'string' },
+        'restart-backoff': { type: 'string' },
         'liveness-probe': { type: 'string' },
         'auto-resume': { type: 'string' },
         template: { type: 'string' },
@@ -205,6 +218,7 @@ const create: CommandSpec = {
       ...(values.exposure === undefined ? {} : { exposure: values.exposure }),
       ...(values.backend === undefined ? {} : { backend: StorageBackendSchema.parse(values.backend) }),
       ...(values['restart-policy'] === undefined ? {} : { restartPolicy: RestartPolicySchema.parse(values['restart-policy']) }),
+      ...(values['restart-backoff'] === undefined ? {} : { restartBackoff: RestartBackoffSchema.parse(await jsonFile(values['restart-backoff'])) }),
       ...(values['liveness-probe'] === undefined ? {} : { livenessProbe: LivenessProbeSchema.parse(await jsonFile(values['liveness-probe'])) }),
       ...(values['auto-pause'] === undefined ? {} : { autoPause: values['auto-pause'] === 'true' }),
       ...(Object.keys(envs).length === 0 ? {} : { envs }),
@@ -647,14 +661,204 @@ const limitsCmd = command(
   },
 )
 
+const refreshCmd = command(
+  'sandbox refresh',
+  'Extend the remaining lifetime of a running sandbox.',
+  'corevelos sandbox refresh <id> [--extend-by-seconds <n>]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { 'extend-by-seconds': 'string' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const extendBySeconds = numberFlag(values, 'extend-by-seconds', 1)
+    json(io, await Sandbox.connect(id!).refresh(extendBySeconds, runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const summaryCmd = command(
+  'sandbox summary',
+  'Read workspace sandbox quota and active/paused counts without waking VMs.',
+  'corevelos sandbox summary',
+  async (argv, io) => {
+    noArgs(argv)
+    json(io, await Sandbox.getQuotaSummary({ client: client(), signal: runtime.getStore()?.signal }))
+    return 0
+  },
+)
+
+const groupsCmd = command(
+  'sandbox groups',
+  'List sandboxes grouped by a metadata key (default: run_id).',
+  'corevelos sandbox groups [--group-by <key>] [--project <proj_id>] [--state running|paused|pausing|unknown] [--limit <1-200>]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, {
+      'group-by': 'string',
+      project: 'string',
+      state: 'string',
+      limit: 'string',
+    })
+    positional(positionals, 0, 'Unexpected positional argument.')
+    json(
+      io,
+      await Sandbox.listGroups({
+        client: client(),
+        signal: runtime.getStore()?.signal,
+        ...(textFlag(values, 'group-by') ? { groupBy: textFlag(values, 'group-by') } : {}),
+        ...(textFlag(values, 'project') ? { projectId: textFlag(values, 'project') } : {}),
+        ...(textFlag(values, 'state') ? { state: SandboxStateSchema.parse(textFlag(values, 'state')) } : {}),
+        ...(values.limit !== undefined ? { limit: numberFlag(values, 'limit', 1) } : {}),
+      }),
+    )
+    return 0
+  },
+)
+
+const networkGetCmd = command(
+  'sandbox network-get',
+  'Read the outbound L7 egress network policy for a sandbox (secrets redacted).',
+  'corevelos sandbox network-get <id>',
+  async (argv, io) => {
+    const [id] = positional(args(argv).positionals, 1, 'Expected <id>.')
+    json(io, await Sandbox.connect(id!).getNetworkPolicy(runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const networkSetCmd = command(
+  'sandbox network-set',
+  'Replace the outbound L7 egress network policy for a sandbox from a JSON file.',
+  'corevelos sandbox network-set <id> --file <json-file>',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { file: 'string' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const file = textFlag(values, 'file')
+    if (!file) throw new CliError('--file <json-file> is required.')
+    const policy = SandboxNetworkPolicySchema.parse(await jsonFile(file))
+    await Sandbox.connect(id!).setNetworkPolicy(policy, runtime.getStore()?.signal)
+    json(io, { sandboxId: id, updated: true })
+    return 0
+  },
+)
+
+const previewTokenCmd = command(
+  'sandbox preview-token',
+  'Mint an expiring signed preview URL bound strictly to one sandbox port.',
+  'corevelos sandbox preview-token <id> [port] [--ttl-seconds <n>] [--show-token]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { 'ttl-seconds': 'string', 'show-token': 'boolean' })
+    if (positionals.length < 1 || positionals.length > 2) {
+      throw new CliError('Expected <id> [port].')
+    }
+    const id = positionals[0]!
+    const port = positionals[1] === undefined ? 3000 : Number(positionals[1])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new CliError('port must be an integer between 1 and 65535.')
+    }
+    const minted = await Sandbox.connect(id).createPreviewToken(port, {
+      ttlSeconds: numberFlag(values, 'ttl-seconds', 60),
+      signal: runtime.getStore()?.signal,
+    })
+    if (values['show-token'] === true) {
+      json(io, minted)
+    } else {
+      const { token: _withheld, ...safe } = minted
+      json(io, safe)
+    }
+    return 0
+  },
+)
+
+const tokenCreateCmd = command(
+  'sandbox token-create',
+  'Mint a short-lived single-sandbox scoped browser token (cvs_...).',
+  'corevelos sandbox token-create <id> --scope <exec|pty|files|ports>... [--port <n>]... [--ttl-seconds <n>]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, {
+      scope: 'multi',
+      port: 'multi',
+      'ttl-seconds': 'string',
+    })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const rawScopes = (values.scope as string[] | undefined) ?? []
+    if (rawScopes.length === 0) throw new CliError('Provide at least one --scope <exec|pty|files|ports>.')
+    const scopes = rawScopes.map((s) => SandboxBrowserTokenScopeSchema.parse(s))
+    const rawPorts = (values.port as string[] | undefined) ?? []
+    const allowedPorts = rawPorts.length
+      ? rawPorts.map((p) => {
+          const n = Number(p)
+          if (!Number.isInteger(n) || n < 1 || n > 65535) {
+            throw new CliError(`Invalid --port "${p}"; expected 1-65535.`)
+          }
+          return n
+        })
+      : undefined
+    const created = await Sandbox.connect(id!).createScopedToken({
+      scopes,
+      allowedPorts,
+      ttlSeconds: numberFlag(values, 'ttl-seconds', 60),
+      signal: runtime.getStore()?.signal,
+    })
+    json(io, created)
+    return 0
+  },
+)
+
+const aiGatewayCmd = command(
+  'sandbox ai-gateway',
+  'Read Auto Managed AI Gateway vs BYOK status for a desktop sandbox.',
+  'corevelos sandbox ai-gateway <id>',
+  async (argv, io) => {
+    const [id] = positional(args(argv).positionals, 1, 'Expected <id>.')
+    json(io, await Sandbox.connect(id!).getAiGateway(runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const aiGatewaySetCmd = command(
+  'sandbox ai-gateway-set',
+  'Enable Auto Managed AI Gateway or switch back to BYOK on a desktop sandbox.',
+  'corevelos sandbox ai-gateway-set <id> --enabled true|false [--model <id>] [--ttl-seconds <n>] [--open-settings]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, {
+      enabled: 'string',
+      model: 'string',
+      'ttl-seconds': 'string',
+      'open-settings': 'boolean',
+    })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const enabled = boolFlag(values, 'enabled')
+    if (enabled === undefined) throw new CliError('--enabled true|false is required.')
+    const modelRaw = textFlag(values, 'model')
+    const status = await Sandbox.connect(id!).setAiGateway(
+      {
+        enabled,
+        ...(modelRaw === undefined ? {} : { model: AiModelIdSchema.parse(modelRaw) }),
+        ...(values['ttl-seconds'] !== undefined ? { ttlSeconds: numberFlag(values, 'ttl-seconds', 60) } : {}),
+        ...(values['open-settings'] === true ? { openSettingsOnDisable: true } : {}),
+      },
+      runtime.getStore()?.signal,
+    )
+    json(io, status)
+    return 0
+  },
+)
+
 export const sandboxCommands: readonly CommandSpec[] = [
   create,
   list,
+  summaryCmd,
+  groupsCmd,
   get,
   pause,
   resume,
   timeoutCmd,
+  refreshCmd,
   attachVolumeCmd,
+  networkGetCmd,
+  networkSetCmd,
+  previewTokenCmd,
+  tokenCreateCmd,
+  aiGatewayCmd,
+  aiGatewaySetCmd,
   kill,
   exec,
   snapshotCreate,

@@ -152,6 +152,7 @@ export { RedeliverWebhookResponseSchema } from './webhooks.js';
 export { RedeployHostedServiceSchema } from './hosting.js';
 export { RetryHostedReleaseSchema } from './hosting.js';
 export { type RestartBackoff } from './runtime.js';
+export { RestartBackoffSchema } from './runtime.js';
 export { type RestartPolicy } from './runtime.js';
 export { RestartPolicySchema } from './runtime.js';
 export { type RestartStatus } from './runtime.js';
@@ -290,13 +291,20 @@ export { type EffectiveLimits } from './limits.js';
 export * from './databases.js';
 export * from './byoc.js';
 export {
+  BindHostedServiceSchema,
   CatalogAppIdSchema,
   CatalogDeploymentSchema,
+  GitHubConnectStartSchema,
+  GitHubConnectUrlSchema,
   HostedCatalogSchema,
+  HostedDomainConnectSchema,
+  HostedEnvNameSchema,
   HostedGitHubRepositoryNameSchema,
+  HostedHostnameSchema,
   HostedPortSuggestionRequestSchema,
   HostedPortSuggestionSchema,
   HostedDomainSchema,
+  HostingConnectorSchema,
   ResizeHostedServiceSchema,
   ResizeHostedServiceResponseSchema,
   ResolveHostedImageRequestSchema,

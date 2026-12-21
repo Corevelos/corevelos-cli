@@ -1,19 +1,68 @@
 import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { CreateHostedReleaseSchema, CreateHostedServiceSchema, RootfsSizeSchema } from '../vendor/sdk/contract/index.js'
+import {
+  CreateHostedReleaseSchema,
+  CreateHostedServiceSchema,
+  HostedEnvNameSchema,
+  HostedHostnameSchema,
+  HostedPortSuggestionRequestSchema,
+  RootfsSizeSchema,
+  UpdateHostedServiceSourceSchema,
+} from '../vendor/sdk/contract/index.js'
 import { Hosting } from '../vendor/sdk/index.js'
-import { args, command, json, noArgs, numberFlag, positional, textFlag } from '../args.js'
+import { args, boolFlag, command, json, noArgs, numberFlag, positional, textFlag } from '../args.js'
 import { CliError, type CliIo } from '../cli.js'
 import { client, runtime } from '../runtime.js'
 import { resolveProjectId } from './workspaces.js'
+
+async function readBoundedStdin(maxBytes: number, label: string): Promise<string> {
+  const input = runtime.getStore()?.terminal?.input ?? process.stdin
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of input) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string)
+    total += buf.length
+    if (total > maxBytes) throw new CliError(`${label} exceeds ${maxBytes} bytes.`)
+    chunks.push(buf)
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)).replace(/\r?\n$/, '')
+}
+
+function parseCommandFlag(commandValue: string | undefined): unknown {
+  if (commandValue === undefined) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(commandValue)
+  } catch {
+    throw new CliError('--command requires a JSON array of strings.')
+  }
+  return parsed
+}
+
+function validateWaitTimeout(waitSeconds: number | undefined): number | undefined {
+  if (waitSeconds !== undefined && waitSeconds * 1000 > 2_147_483_647) {
+    throw new CliError('--wait-timeout-seconds is too large.')
+  }
+  return waitSeconds
+}
+
+function printLogTail(io: CliIo, heading: string, output: string): void {
+  const trimmed = output.trim()
+  if (!trimmed) return
+  const lines = trimmed.split(/\r?\n/)
+  const tail = lines.slice(-40).join('\n')
+  io.err(`--- ${heading} ---\n${tail}\n`)
+}
 
 async function waitForHostedRelease(
   io: CliIo,
   serviceId: string,
   releaseId: string,
   waitTimeoutSeconds: number | undefined,
+  options: { quiet?: boolean } = {},
 ): Promise<number> {
+  const quiet = options.quiet === true
   const duration = (waitTimeoutSeconds ?? 600) * 1000
   if (duration > 2_147_483_647) throw new CliError('--wait-timeout-seconds is too large.')
   const deadline = Date.now() + duration
@@ -23,6 +72,26 @@ async function waitForHostedRelease(
   ])
   const hosting = new Hosting(client())
   let lastStatus = ''
+  let lastBuildPhase = ''
+  let printedRailpack = false
+  let lastBuildOutput = ''
+  const flushBuildLogs = async () => {
+    if (quiet) return
+    try {
+      const logs = await hosting.buildLogs(serviceId, releaseId)
+      if (logs.output && logs.output !== lastBuildOutput) {
+        if (lastBuildOutput && logs.output.startsWith(lastBuildOutput)) {
+          const delta = logs.output.slice(lastBuildOutput.length)
+          if (delta) io.err(delta.endsWith('\n') ? delta : `${delta}\n`)
+        } else {
+          io.err(logs.output.endsWith('\n') ? logs.output : `${logs.output}\n`)
+        }
+        lastBuildOutput = logs.output
+      }
+    } catch {
+      // Build logs may not exist yet or may be unavailable for image/template releases.
+    }
+  }
   try {
     while (Date.now() < deadline) {
       const current = await hosting.release(serviceId, releaseId)
@@ -30,11 +99,58 @@ async function waitForHostedRelease(
         lastStatus = current.status
         io.err(`release ${releaseId}: ${current.status}\n`)
       }
+      const phase = current.buildPhase ?? ''
+      if (phase && phase !== lastBuildPhase) {
+        lastBuildPhase = phase
+        io.err(`build phase: ${phase}\n`)
+      }
+      if (!printedRailpack && current.railpack) {
+        printedRailpack = true
+        const providers = current.railpack.providers.join(', ') || 'none'
+        const pkgs = current.railpack.packages.map((p) => `${p.name}@${p.version}`).join(', ')
+        io.err(`railpack: providers=[${providers}]${pkgs ? ` packages=[${pkgs}]` : ''}\n`)
+      }
+      const isGithubBuild = current.spec.source.kind === 'github'
+      if (!quiet && isGithubBuild && (current.status === 'deploying' || phase)) {
+        await flushBuildLogs()
+      }
       if (current.status === 'active') {
+        if (isGithubBuild) await flushBuildLogs()
+        try {
+          const svc = await hosting.get(serviceId)
+          if (svc.endpoint) io.err(`live: ${svc.endpoint}\n`)
+        } catch {
+          // Non-fatal; release JSON still printed cleanly below.
+        }
         json(io, current)
         return 0
       }
       if (current.status === 'failed' || current.status === 'cancelled' || current.status === 'retired') {
+        if (current.status === 'failed') {
+          if (isGithubBuild && (!current.builtImage || current.buildPhase === 'failed')) {
+            if (!lastBuildOutput) {
+              try {
+                const logs = await hosting.buildLogs(serviceId, releaseId)
+                printLogTail(io, 'build logs (tail)', logs.output)
+              } catch {
+                // ignore unavailable logs
+              }
+            }
+            io.err(`hint: inspect full build logs with: corevelos hosting build-logs ${serviceId} ${releaseId} --raw\n`)
+          } else if (current.sandboxId) {
+            try {
+              const runtimeLogs = await hosting.logs(serviceId, releaseId)
+              printLogTail(io, 'runtime logs (tail)', runtimeLogs.output)
+            } catch {
+              // ignore unavailable logs
+            }
+            if (current.builtImage) {
+              io.err(`hint: image is already built; retry runtime without rebuilding: corevelos hosting retry-runtime ${serviceId} ${releaseId} [--target-port <port>] --wait\n`)
+            } else {
+              io.err(`hint: inspect runtime logs with: corevelos hosting logs ${serviceId} ${releaseId}\n`)
+            }
+          }
+        }
         json(io, current)
         throw new CliError(
           `Release ${releaseId} ${current.status}${current.failure ? `: ${current.failure}` : ''}`,
@@ -45,11 +161,11 @@ async function waitForHostedRelease(
   } catch (error) {
     if (error instanceof CliError) throw error
     if ((error as Error)?.name === 'TimeoutError' || signal.aborted) {
-      throw new CliError(`Timed out waiting for release ${releaseId}. Poll with: corevelos hosting status ${serviceId} ${releaseId}`)
+      throw new CliError(`Timed out waiting for release ${releaseId}. Watch with: corevelos hosting watch ${serviceId} ${releaseId}`)
     }
     throw error
   }
-  throw new CliError(`Timed out waiting for release ${releaseId}. Poll with: corevelos hosting status ${serviceId} ${releaseId}`)
+  throw new CliError(`Timed out waiting for release ${releaseId}. Watch with: corevelos hosting watch ${serviceId} ${releaseId}`)
 }
 
 function parseRootfsFlag(value: string | undefined): string | undefined {
@@ -104,7 +220,7 @@ export const hostingCommands = [
       return 0
     }),
   command('hosting deploy', 'Queue a GitHub, pinned OCI, or template release.',
-    'corevelos hosting deploy <serviceId> (--github <owner/repo> | --image <digest-ref> | --template <id>) [--ref <branch-or-sha>] [--directory <path>] [--builder <auto|dockerfile|railpack>] [--dockerfile <path>] [--health-path <path>] [--target-port <auto|port>] [--cpu <millicores>] [--memory <MiB>] [--rootfs-size <size>] [--command <json-array>] [--request-id <uuid>] [--wait] [--wait-timeout-seconds <n>]',
+    'corevelos hosting deploy <serviceId> (--github <owner/repo> | --image <digest-ref> | --template <id>) [--installation-id <n>] [--ref <branch-or-sha>] [--directory <path>] [--builder <auto|dockerfile|railpack>] [--dockerfile <path>] [--health-path <path>] [--target-port <auto|port>] [--readiness-timeout-seconds <n>] [--auto-deploy true|false] [--pr-previews true|false] [--cpu <millicores>] [--memory <MiB>] [--rootfs-size <size>] [--command <json-array>] [--request-id <uuid>] [--wait] [--wait-timeout-seconds <n>] [--quiet]',
     async (argv, io) => {
       const { positionals, values } = args(argv, {
         image: 'string',
@@ -113,16 +229,21 @@ export const hostingCommands = [
         'request-id': 'string',
         command: 'string',
         github: 'string',
+        'installation-id': 'string',
         ref: 'string',
         directory: 'string',
         builder: 'string',
         dockerfile: 'string',
         'target-port': 'string',
+        'readiness-timeout-seconds': 'string',
+        'auto-deploy': 'string',
+        'pr-previews': 'string',
         cpu: 'string',
         memory: 'string',
         'rootfs-size': 'string',
         wait: 'boolean',
         'wait-timeout-seconds': 'string',
+        quiet: 'boolean',
       })
       const [serviceId] = positional(positionals, 1, 'Expected <serviceId>.')
       const image = textFlag(values, 'image')
@@ -131,30 +252,34 @@ export const hostingCommands = [
       if ([image, templateId, repository].filter(Boolean).length !== 1) {
         throw new CliError('Choose exactly one of --github, --image, or --template.')
       }
+      const installationId = numberFlag(values, 'installation-id', 1)
+      const autoDeploy = boolFlag(values, 'auto-deploy')
+      const prPreviews = boolFlag(values, 'pr-previews')
       const gitOptions = {
+        ...(installationId === undefined ? {} : { installationId }),
         ref: textFlag(values, 'ref'),
         directory: textFlag(values, 'directory'),
         builder: textFlag(values, 'builder'),
         dockerfile: textFlag(values, 'dockerfile'),
       }
-      if (!repository && Object.values(gitOptions).some((value) => value !== undefined)) {
-        throw new CliError('--ref, --directory, --builder, and --dockerfile require --github.')
+      if (
+        !repository &&
+        (Object.values(gitOptions).some((value) => value !== undefined) ||
+          autoDeploy !== undefined ||
+          prPreviews !== undefined)
+      ) {
+        throw new CliError('--installation-id, --ref, --directory, --builder, --dockerfile, --auto-deploy, and --pr-previews require --github.')
       }
-      const commandValue = textFlag(values, 'command')
-      let commandArgs: unknown
-      if (commandValue !== undefined) {
-        try {
-          commandArgs = JSON.parse(commandValue)
-        } catch {
-          throw new CliError('--command requires a JSON array of strings.')
-        }
-      }
+      const commandArgs = parseCommandFlag(textFlag(values, 'command'))
       const target = textFlag(values, 'target-port')
+      const readinessTimeoutSeconds = numberFlag(values, 'readiness-timeout-seconds', 5)
       const cpu = numberFlag(values, 'cpu')
       const memory = numberFlag(values, 'memory')
       const rootfsSize = parseRootfsFlag(textFlag(values, 'rootfs-size'))
       const request = CreateHostedReleaseSchema.parse({
         requestId: textFlag(values, 'request-id') ?? randomUUID(),
+        ...(autoDeploy === undefined ? {} : { autoDeploy }),
+        ...(prPreviews === undefined ? {} : { prPreviews }),
         spec: {
           source: repository
             ? { kind: 'github', repository, ...gitOptions }
@@ -163,21 +288,42 @@ export const hostingCommands = [
               : { kind: 'template', templateId },
           command: commandArgs,
           readinessPath: textFlag(values, 'health-path'),
+          ...(readinessTimeoutSeconds === undefined ? {} : { readinessTimeoutSeconds }),
           targetPort: target === 'auto' ? target : numberFlag(values, 'target-port'),
           ...(cpu === undefined ? {} : { cpu }),
           ...(memory === undefined ? {} : { memory }),
           ...(rootfsSize === undefined ? {} : { rootfsSize }),
         },
       })
-      const waitSeconds = numberFlag(values, 'wait-timeout-seconds')
-      if (waitSeconds !== undefined && waitSeconds * 1000 > 2_147_483_647) {
-        throw new CliError('--wait-timeout-seconds is too large.')
-      }
+      const waitSeconds = validateWaitTimeout(numberFlag(values, 'wait-timeout-seconds'))
       const created = await new Hosting(client()).deploy(serviceId!, request)
       if (values.wait) {
-        return waitForHostedRelease(io, serviceId!, created.id, waitSeconds)
+        return waitForHostedRelease(io, serviceId!, created.id, waitSeconds, { quiet: values.quiet === true })
       }
       json(io, created)
+      return 0
+    }),
+  command('hosting watch', 'Watch a release until active/failed, streaming build phases and logs to stderr.',
+    'corevelos hosting watch <serviceId> [<releaseId>] [--wait-timeout-seconds <n>] [--quiet]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, { 'wait-timeout-seconds': 'string', quiet: 'boolean' })
+      if (positionals.length < 1 || positionals.length > 2 || positionals.some((p) => !p)) {
+        throw new CliError('Expected <serviceId> [<releaseId>].')
+      }
+      const [serviceId, explicitReleaseId] = positionals
+      const waitSeconds = validateWaitTimeout(numberFlag(values, 'wait-timeout-seconds'))
+      let releaseId = explicitReleaseId
+      if (!releaseId) {
+        const list = await new Hosting(client()).releases(serviceId!)
+        releaseId = list.releases[0]?.id
+        if (!releaseId) throw new CliError(`Service ${serviceId} has no deployments yet.`)
+      }
+      return waitForHostedRelease(io, serviceId!, releaseId, waitSeconds, { quiet: values.quiet === true })
+    }),
+  command('hosting previews', 'List active pull request preview services linked to a parent hosted service.',
+    'corevelos hosting previews <serviceId>', async (argv, io) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      json(io, await new Hosting(client()).previews(serviceId!))
       return 0
     }),
   command('hosting resize', 'Resize compute (CPU/RAM) and/or root disk (rootfsSize) of a hosted service.',
@@ -214,10 +360,20 @@ export const hostingCommands = [
       return 0
     }),
   command('hosting redeploy', 'Trigger a fresh deployment of a hosted service from its configured source.',
-    'corevelos hosting redeploy <serviceId> [--request-id <uuid>]', async (argv, io) => {
-      const { positionals, values } = args(argv, { 'request-id': 'string' })
+    'corevelos hosting redeploy <serviceId> [--request-id <uuid>] [--wait] [--wait-timeout-seconds <n>] [--quiet]', async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        'request-id': 'string',
+        wait: 'boolean',
+        'wait-timeout-seconds': 'string',
+        quiet: 'boolean',
+      })
       const [serviceId] = positional(positionals, 1, 'Expected <serviceId>.')
-      json(io, await new Hosting(client()).redeploy(serviceId!, textFlag(values, 'request-id') ?? randomUUID()))
+      const waitSeconds = validateWaitTimeout(numberFlag(values, 'wait-timeout-seconds'))
+      const created = await new Hosting(client()).redeploy(serviceId!, textFlag(values, 'request-id') ?? randomUUID())
+      if (values.wait) {
+        return waitForHostedRelease(io, serviceId!, created.id, waitSeconds, { quiet: values.quiet === true })
+      }
+      json(io, created)
       return 0
     }),
   command('hosting stop', 'Stop the active runtime of a hosted service without deleting it.',
@@ -319,27 +475,55 @@ export const hostingCommands = [
     return 0
   }),
   command('hosting build-logs', 'Read the source build phase and bounded log tail.',
-    'corevelos hosting build-logs <serviceId> <releaseId>', async (argv, io) => {
-      const [serviceId, releaseId] = positional(args(argv).positionals, 2, 'Expected <serviceId> <releaseId>.')
-      json(io, await new Hosting(client()).buildLogs(serviceId!, releaseId!))
+    'corevelos hosting build-logs <serviceId> <releaseId> [--raw]', async (argv, io) => {
+      const { positionals, values } = args(argv, { raw: 'boolean' })
+      const [serviceId, releaseId] = positional(positionals, 2, 'Expected <serviceId> <releaseId>.')
+      const result = await new Hosting(client()).buildLogs(serviceId!, releaseId!)
+      if (values.raw) {
+        io.out(result.output)
+      } else {
+        json(io, result)
+      }
       return 0
     }),
   command('hosting retry-runtime', 'Start another runtime using the published image from a release.',
-    'corevelos hosting retry-runtime <serviceId> <releaseId> [--target-port <port>] [--request-id <uuid>]', async (argv, io) => {
-      const { positionals, values } = args(argv, { 'target-port': 'string', 'request-id': 'string' })
+    'corevelos hosting retry-runtime <serviceId> <releaseId> [--target-port <port>] [--request-id <uuid>] [--wait] [--wait-timeout-seconds <n>] [--quiet]', async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        'target-port': 'string',
+        'request-id': 'string',
+        wait: 'boolean',
+        'wait-timeout-seconds': 'string',
+        quiet: 'boolean',
+      })
       const [serviceId, releaseId] = positional(positionals, 2, 'Expected <serviceId> <releaseId>.')
-      json(io, await new Hosting(client()).retryRuntime(serviceId!, releaseId!, {
+      const waitSeconds = validateWaitTimeout(numberFlag(values, 'wait-timeout-seconds'))
+      const created = await new Hosting(client()).retryRuntime(serviceId!, releaseId!, {
         requestId: textFlag(values, 'request-id') ?? randomUUID(),
         targetPort: numberFlag(values, 'target-port'),
-      }))
+      })
+      if (values.wait) {
+        return waitForHostedRelease(io, serviceId!, created.id, waitSeconds, { quiet: values.quiet === true })
+      }
+      json(io, created)
       return 0
     }),
   command('hosting rollback', 'Queue a new deployment of a previously active release.',
-    'corevelos hosting rollback <serviceId> <releaseId> [--request-id <uuid>] [--use-current-environment]', async (argv, io) => {
-      const { positionals, values } = args(argv, { 'request-id': 'string', 'use-current-environment': 'boolean' })
+    'corevelos hosting rollback <serviceId> <releaseId> [--request-id <uuid>] [--use-current-environment] [--wait] [--wait-timeout-seconds <n>] [--quiet]', async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        'request-id': 'string',
+        'use-current-environment': 'boolean',
+        wait: 'boolean',
+        'wait-timeout-seconds': 'string',
+        quiet: 'boolean',
+      })
       const [serviceId, releaseId] = positional(positionals, 2, 'Expected <serviceId> <releaseId>.')
-      json(io, await new Hosting(client()).rollback(serviceId!, releaseId!, textFlag(values, 'request-id') ?? randomUUID(),
-        { useCurrentEnvironment: values['use-current-environment'] === true }))
+      const waitSeconds = validateWaitTimeout(numberFlag(values, 'wait-timeout-seconds'))
+      const created = await new Hosting(client()).rollback(serviceId!, releaseId!, textFlag(values, 'request-id') ?? randomUUID(),
+        { useCurrentEnvironment: values['use-current-environment'] === true })
+      if (values.wait) {
+        return waitForHostedRelease(io, serviceId!, created.id, waitSeconds, { quiet: values.quiet === true })
+      }
+      json(io, created)
       return 0
     }),
   command('hosting cancel', 'Cancel a pending release.', 'corevelos hosting cancel <serviceId> <releaseId>', async (argv, io) => {
@@ -389,6 +573,357 @@ export const hostingCommands = [
     'corevelos hosting env-revoke-older <serviceId> <keepRevision>', async (argv, io) => {
       const [serviceId, keepRevision] = positional(args(argv).positionals, 2, 'Expected <serviceId> <keepRevision>.')
       json(io, await new Hosting(client()).revokeOlderEnvironment(serviceId!, keepRevision!))
+      return 0
+    }),
+  command('hosting env-set', 'Set one environment variable or encrypted secret in the draft revision.',
+    'corevelos hosting env-set <serviceId> <name> [<value> | --stdin] [--visible]', async (argv, io) => {
+      const { positionals, values } = args(argv, { stdin: 'boolean', visible: 'boolean' })
+      const useStdin = values.stdin === true
+      let serviceId: string
+      let rawName: string
+      let value: string
+      if (useStdin) {
+        ;[serviceId, rawName] = positional(positionals, 2, 'Expected <serviceId> <name> --stdin.') as [string, string]
+        value = await readBoundedStdin(16_384, 'Environment value')
+      } else {
+        ;[serviceId, rawName, value] = positional(positionals, 3, 'Expected <serviceId> <name> <value> (or --stdin).') as [string, string, string]
+      }
+      const name = HostedEnvNameSchema.parse(rawName)
+      const hosting = new Hosting(client())
+      const current = await hosting.environment(serviceId)
+      json(
+        io,
+        await hosting.patchEnvironment(serviceId, {
+          baseRevision: current.draftRevision,
+          changes: [{ op: 'set', name, kind: values.visible === true ? 'variable' : 'secret', value }],
+        }),
+      )
+      return 0
+    }),
+  command('hosting env-unset', 'Remove one environment variable or secret from the draft revision.',
+    'corevelos hosting env-unset <serviceId> <name>', async (argv, io) => {
+      const [serviceId, rawName] = positional(args(argv).positionals, 2, 'Expected <serviceId> <name>.')
+      const name = HostedEnvNameSchema.parse(rawName)
+      const hosting = new Hosting(client())
+      const current = await hosting.environment(serviceId!)
+      json(
+        io,
+        await hosting.patchEnvironment(serviceId!, {
+          baseRevision: current.draftRevision,
+          changes: [{ op: 'remove', name }],
+        }),
+      )
+      return 0
+    }),
+  command('hosting bind', 'Connect an existing running sandbox to a hosted service URL.',
+    'corevelos hosting bind <serviceId> <sandboxId> [--manual] [--initial] [--show-token]', async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        manual: 'boolean',
+        initial: 'boolean',
+        'show-token': 'boolean',
+      })
+      const [serviceId, sandboxId] = positional(positionals, 2, 'Expected <serviceId> <sandboxId>.')
+      const startConnector = values.manual !== true
+      const connector = await new Hosting(client()).bind(serviceId!, sandboxId!, {
+        startConnector,
+        initial: values.initial === true,
+      })
+      if (values['show-token'] === true) {
+        json(io, connector)
+      } else {
+        const { token: _withheld, ...safe } = connector
+        if (!startConnector) {
+          io.err('Connector token withheld from stdout. Pass --show-token to print manual connector credentials.\n')
+        }
+        json(io, { bound: true, sandboxId, ...safe })
+      }
+      return 0
+    }),
+  command('hosting client-create', 'Create or rotate private client credentials for a private hosted service.',
+    'corevelos hosting client-create <serviceId> [--show-token]', async (argv, io) => {
+      const { positionals, values } = args(argv, { 'show-token': 'boolean' })
+      const [serviceId] = positional(positionals, 1, 'Expected <serviceId>.')
+      const connector = await new Hosting(client()).createClient(serviceId!)
+      if (values['show-token'] === true) {
+        json(io, connector)
+      } else {
+        const { token: _withheld, ...safe } = connector
+        io.err('Client token withheld from stdout. Pass --show-token to print private client credentials.\n')
+        json(io, safe)
+      }
+      return 0
+    }),
+  command('hosting client-revoke', 'Revoke the current private client key on a hosted service.',
+    'corevelos hosting client-revoke <serviceId>', async (argv) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      await new Hosting(client()).revokeClient(serviceId!)
+      return 0
+    }),
+  command('hosting domains', 'List custom domains attached to a hosted service.',
+    'corevelos hosting domains <serviceId>', async (argv, io) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      json(io, await new Hosting(client()).domains(serviceId!))
+      return 0
+    }),
+  command('hosting domain-add', 'Attach a custom domain to a hosted service and print DNS instructions.',
+    'corevelos hosting domain-add <serviceId> <hostname>', async (argv, io) => {
+      const [serviceId, rawHost] = positional(args(argv).positionals, 2, 'Expected <serviceId> <hostname>.')
+      const hostname = HostedHostnameSchema.parse(rawHost)
+      json(io, await new Hosting(client()).putDomain(serviceId!, hostname))
+      return 0
+    }),
+  command('hosting domain-check', 'Re-check DNS verification and HTTPS status for a custom domain.',
+    'corevelos hosting domain-check <serviceId> <hostname>', async (argv, io) => {
+      const [serviceId, rawHost] = positional(args(argv).positionals, 2, 'Expected <serviceId> <hostname>.')
+      const hostname = HostedHostnameSchema.parse(rawHost)
+      json(io, await new Hosting(client()).checkDomain(serviceId!, hostname))
+      return 0
+    }),
+  command('hosting domain-dns-connect', 'Start automatic DNS Connect authorization for a custom domain.',
+    'corevelos hosting domain-dns-connect <serviceId> <hostname>', async (argv, io) => {
+      const [serviceId, rawHost] = positional(args(argv).positionals, 2, 'Expected <serviceId> <hostname>.')
+      const hostname = HostedHostnameSchema.parse(rawHost)
+      json(io, await new Hosting(client()).dnsConnect(serviceId!, hostname))
+      return 0
+    }),
+  command('hosting domain-delete', 'Remove a custom domain from a hosted service.',
+    'corevelos hosting domain-delete <serviceId> <hostname>', async (argv) => {
+      const [serviceId, rawHost] = positional(args(argv).positionals, 2, 'Expected <serviceId> <hostname>.')
+      const hostname = HostedHostnameSchema.parse(rawHost)
+      await new Hosting(client()).deleteDomain(serviceId!, hostname)
+      return 0
+    }),
+  command('hosting source', 'Read the linked GitHub repository source configuration on a hosted service.',
+    'corevelos hosting source <serviceId>', async (argv, io) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      const service = await new Hosting(client()).get(serviceId!)
+      json(io, service.sourceConfig ?? null)
+      return 0
+    }),
+  command('hosting source-set', 'Link or update GitHub repository source settings on a hosted service.',
+    'corevelos hosting source-set <serviceId> --installation-id <n> --repo <owner/repo> [--branch <ref>] [--directory <path> | --clear-directory] [--builder auto|dockerfile|railpack] [--dockerfile <path> | --clear-dockerfile] [--health-path <path>] [--target-port <auto|port> | --clear-target-port] [--cpu <millicores> --memory <MiB> | --clear-compute] [--rootfs-size <size> | --clear-rootfs-size] [--command <json-array> | --clear-command] [--auto-deploy true|false] [--pr-previews true|false]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        'installation-id': 'string',
+        repo: 'string',
+        branch: 'string',
+        directory: 'string',
+        'clear-directory': 'boolean',
+        builder: 'string',
+        dockerfile: 'string',
+        'clear-dockerfile': 'boolean',
+        'health-path': 'string',
+        'target-port': 'string',
+        'clear-target-port': 'boolean',
+        cpu: 'string',
+        memory: 'string',
+        'clear-compute': 'boolean',
+        'rootfs-size': 'string',
+        'clear-rootfs-size': 'boolean',
+        command: 'string',
+        'clear-command': 'boolean',
+        'auto-deploy': 'string',
+        'pr-previews': 'string',
+      })
+      const [serviceId] = positional(positionals, 1, 'Expected <serviceId>.')
+      const installationId = numberFlag(values, 'installation-id', 1)
+      const repository = textFlag(values, 'repo')
+      if (!installationId || !repository) {
+        throw new CliError('--installation-id and --repo <owner/repo> are required.')
+      }
+      if (values.directory !== undefined && values['clear-directory']) {
+        throw new CliError('Use either --directory or --clear-directory, not both.')
+      }
+      if (values.dockerfile !== undefined && values['clear-dockerfile']) {
+        throw new CliError('Use either --dockerfile or --clear-dockerfile, not both.')
+      }
+      if (values.command !== undefined && values['clear-command']) {
+        throw new CliError('Use either --command or --clear-command, not both.')
+      }
+      if (values['target-port'] !== undefined && values['clear-target-port']) {
+        throw new CliError('Use either --target-port or --clear-target-port, not both.')
+      }
+      if ((values.cpu !== undefined || values.memory !== undefined) && values['clear-compute']) {
+        throw new CliError('Use either --cpu/--memory or --clear-compute, not both.')
+      }
+      if (values['rootfs-size'] !== undefined && values['clear-rootfs-size']) {
+        throw new CliError('Use either --rootfs-size or --clear-rootfs-size, not both.')
+      }
+      const commandArgs = values['clear-command'] ? null : parseCommandFlag(textFlag(values, 'command'))
+      const target = textFlag(values, 'target-port')
+      const source = UpdateHostedServiceSourceSchema.parse({
+        installationId,
+        repository,
+        ...(textFlag(values, 'branch') ? { branch: textFlag(values, 'branch') } : {}),
+        ...(values['clear-directory'] ? { directory: null } : textFlag(values, 'directory') ? { directory: textFlag(values, 'directory') } : {}),
+        ...(textFlag(values, 'builder') ? { builder: textFlag(values, 'builder') } : {}),
+        ...(values['clear-dockerfile'] ? { dockerfile: null } : textFlag(values, 'dockerfile') ? { dockerfile: textFlag(values, 'dockerfile') } : {}),
+        ...(textFlag(values, 'health-path') ? { readinessPath: textFlag(values, 'health-path') } : {}),
+        ...(values['clear-target-port']
+          ? { targetPort: null }
+          : target !== undefined
+            ? { targetPort: target === 'auto' ? target : numberFlag(values, 'target-port') }
+            : {}),
+        ...(commandArgs !== undefined ? { command: commandArgs } : {}),
+        ...(values['clear-compute']
+          ? { cpu: null, memory: null }
+          : {
+              ...(values.cpu !== undefined ? { cpu: numberFlag(values, 'cpu') } : {}),
+              ...(values.memory !== undefined ? { memory: numberFlag(values, 'memory') } : {}),
+            }),
+        ...(values['clear-rootfs-size']
+          ? { rootfsSize: null }
+          : values['rootfs-size'] !== undefined
+            ? { rootfsSize: parseRootfsFlag(textFlag(values, 'rootfs-size')) }
+            : {}),
+        ...(values['auto-deploy'] !== undefined ? { autoDeploy: boolFlag(values, 'auto-deploy') } : {}),
+        ...(values['pr-previews'] !== undefined ? { prPreviews: boolFlag(values, 'pr-previews') } : {}),
+      })
+      json(io, await new Hosting(client()).setSource(serviceId!, source))
+      return 0
+    }),
+  command('hosting source-delete', 'Unlink the GitHub repository source from a hosted service.',
+    'corevelos hosting source-delete <serviceId>', async (argv) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      await new Hosting(client()).deleteSource(serviceId!)
+      return 0
+    }),
+  command('hosting github-installations', 'List GitHub App installations connected to this workspace.',
+    'corevelos hosting github-installations', async (argv, io) => {
+      noArgs(argv)
+      json(io, await new Hosting(client()).githubInstallations())
+      return 0
+    }),
+  command('hosting github-repos', 'List repositories accessible to a GitHub App installation.',
+    'corevelos hosting github-repos <installationId> [--page <n>] [--query <q>]', async (argv, io) => {
+      const { positionals, values } = args(argv, { page: 'string', query: 'string' })
+      const [rawId] = positional(positionals, 1, 'Expected <installationId>.')
+      const installationId = Number(rawId)
+      if (!Number.isSafeInteger(installationId) || installationId < 1) {
+        throw new CliError('installationId must be a positive integer.')
+      }
+      json(
+        io,
+        await new Hosting(client()).githubRepositories(installationId, {
+          page: numberFlag(values, 'page', 1),
+          query: textFlag(values, 'query'),
+        }),
+      )
+      return 0
+    }),
+  command('hosting github-branches', 'List branches for a repository in a GitHub App installation.',
+    'corevelos hosting github-branches <installationId> <owner/repo>', async (argv, io) => {
+      const [rawId, fullRepo] = positional(args(argv).positionals, 2, 'Expected <installationId> <owner/repo>.')
+      const installationId = Number(rawId)
+      if (!Number.isSafeInteger(installationId) || installationId < 1) {
+        throw new CliError('installationId must be a positive integer.')
+      }
+      const parts = fullRepo!.split('/')
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        throw new CliError('Expected repository as <owner/repo>.')
+      }
+      json(io, await new Hosting(client()).githubBranches(installationId, parts[0], parts[1]))
+      return 0
+    }),
+  command('hosting github-public-repo', 'Inspect a public GitHub repository and its default branch.',
+    'corevelos hosting github-public-repo <owner/repo> [--project <id>]', async (argv, io) => {
+      const { positionals, values } = args(argv, { project: 'string' })
+      const [repo] = positional(positionals, 1, 'Expected <owner/repo>.')
+      const projectId = await resolveProjectId(textFlag(values, 'project'))
+      json(io, await new Hosting(client()).inspectPublicGitHubRepo(projectId, repo!))
+      return 0
+    }),
+  command('hosting github-port-suggestion', 'Inspect a GitHub repo for suggested listening port, stack, builder, env keys, and monorepo workspaces.',
+    'corevelos hosting github-port-suggestion --repo <owner/repo> [--project <id>] [--ref <ref>] [--directory <path>] [--builder <auto|dockerfile|railpack>] [--dockerfile <path>] [--installation-id <n>] [--command <json-array>]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        repo: 'string',
+        project: 'string',
+        ref: 'string',
+        directory: 'string',
+        builder: 'string',
+        dockerfile: 'string',
+        'installation-id': 'string',
+        command: 'string',
+      })
+      positional(positionals, 0, 'Unexpected positional argument.')
+      const repository = textFlag(values, 'repo')
+      if (!repository) throw new CliError('--repo <owner/repo> is required.')
+      const projectId = await resolveProjectId(textFlag(values, 'project'))
+      const installationId = numberFlag(values, 'installation-id', 1)
+      const commandArgs = parseCommandFlag(textFlag(values, 'command'))
+      const payload = HostedPortSuggestionRequestSchema.parse({
+        projectId,
+        source: {
+          kind: 'github',
+          repository,
+          ...(textFlag(values, 'ref') ? { ref: textFlag(values, 'ref') } : {}),
+          ...(textFlag(values, 'directory') ? { directory: textFlag(values, 'directory') } : {}),
+          ...(textFlag(values, 'builder') ? { builder: textFlag(values, 'builder') } : {}),
+          ...(textFlag(values, 'dockerfile') ? { dockerfile: textFlag(values, 'dockerfile') } : {}),
+          ...(installationId === undefined ? {} : { installationId }),
+        },
+        ...(commandArgs !== undefined ? { command: commandArgs } : {}),
+      })
+      json(io, await new Hosting(client()).suggestGitHubPort(payload))
+      return 0
+    }),
+  command('hosting github-connect', 'Generate a GitHub App installation/connection URL for browser approval (session-only).',
+    'corevelos hosting github-connect [--project <id>] [--service <id>]', async (argv, io) => {
+      const { positionals, values } = args(argv, { project: 'string', service: 'string' })
+      positional(positionals, 0, 'Unexpected positional argument.')
+      json(
+        io,
+        await new Hosting(client()).githubConnect({
+          ...(textFlag(values, 'project') ? { projectId: textFlag(values, 'project') } : {}),
+          ...(textFlag(values, 'service') ? { serviceId: textFlag(values, 'service') } : {}),
+        }),
+      )
+      return 0
+    }),
+  command('hosting github-disconnect', 'Disconnect a GitHub App installation from this workspace (session-only).',
+    'corevelos hosting github-disconnect <installationId>', async (argv) => {
+      const [rawId] = positional(args(argv).positionals, 1, 'Expected <installationId>.')
+      const installationId = Number(rawId)
+      if (!Number.isSafeInteger(installationId) || installationId < 1) {
+        throw new CliError('installationId must be a positive integer.')
+      }
+      await new Hosting(client()).disconnectGitHubInstallation(installationId)
+      return 0
+    }),
+  command('hosting registries', 'List private container registry hostnames saved on a hosted service.',
+    'corevelos hosting registries <serviceId>', async (argv, io) => {
+      const [serviceId] = positional(args(argv).positionals, 1, 'Expected <serviceId>.')
+      json(io, await new Hosting(client()).registries(serviceId!))
+      return 0
+    }),
+  command('hosting registry-set', 'Save private container registry credentials on a hosted service.',
+    'corevelos hosting registry-set <serviceId> <registry> --username <user> (--password <pass> | --password-stdin)',
+    async (argv) => {
+      const { positionals, values } = args(argv, {
+        username: 'string',
+        password: 'string',
+        'password-stdin': 'boolean',
+      })
+      const [serviceId, registry] = positional(positionals, 2, 'Expected <serviceId> <registry>.')
+      const username = textFlag(values, 'username')
+      if (!username) throw new CliError('--username is required.')
+      const passFlag = textFlag(values, 'password')
+      const fromStdin = values['password-stdin'] === true
+      if (Boolean(passFlag) === fromStdin) {
+        throw new CliError('Provide exactly one of --password or --password-stdin.')
+      }
+      const password = fromStdin ? await readBoundedStdin(4096, 'Registry password') : passFlag!
+      await new Hosting(client()).putRegistry(serviceId!, registry!.trim().toLowerCase(), {
+        username,
+        password,
+      })
+      return 0
+    }),
+  command('hosting registry-delete', 'Delete saved private container registry credentials from a hosted service.',
+    'corevelos hosting registry-delete <serviceId> <registry>', async (argv) => {
+      const [serviceId, registry] = positional(args(argv).positionals, 2, 'Expected <serviceId> <registry>.')
+      await new Hosting(client()).deleteRegistry(serviceId!, registry!.trim().toLowerCase())
       return 0
     }),
 ]

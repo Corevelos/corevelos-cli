@@ -1,7 +1,13 @@
 /** Invocation-local clients: concurrent invocations never mutate process.env. */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { CorevelosClient, Sandbox as SdkSandbox } from './vendor/sdk/index.js'
-import type { CorevelosClientOptions, SandboxBulkKillOptions, SandboxCreateOptions, SandboxListOptions } from './vendor/sdk/index.js'
+import type {
+  CorevelosClientOptions,
+  SandboxBulkKillOptions,
+  SandboxCreateOptions,
+  SandboxListGroupsOptions,
+  SandboxListOptions,
+} from './vendor/sdk/index.js'
 
 export interface CliRuntime {
   env: Record<string, string | undefined>
@@ -11,7 +17,7 @@ export interface CliRuntime {
   terminal?: { input: typeof process.stdin; output: typeof process.stdout }
   openBrowser?: (url: string, signal?: AbortSignal) => Promise<void>
 }
-const CLI_CLIENT_TAG = 'corevelos-cli/1.4.0'
+const CLI_CLIENT_TAG = 'corevelos-cli/1.5.0'
 
 function cliClientOptions(overrides?: CorevelosClientOptions): CorevelosClientOptions {
   return {
@@ -39,4 +45,14 @@ export const Sandbox = {
     SdkSandbox.list({ ...options, client: cliClientOptions() }),
   bulkKill: (options: SandboxBulkKillOptions) =>
     SdkSandbox.bulkKill({ ...options, client: cliClientOptions() }),
+  getQuotaSummary: (options: { client?: CorevelosClient; signal?: AbortSignal } = {}) =>
+    SdkSandbox.getQuotaSummary({
+      client: options.client ?? cliClientOptions(),
+      signal: options.signal,
+    }),
+  listGroups: (options: SandboxListGroupsOptions = {}) =>
+    SdkSandbox.listGroups({
+      ...options,
+      client: options.client ?? cliClientOptions(),
+    }),
 }

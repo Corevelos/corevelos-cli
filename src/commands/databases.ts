@@ -412,6 +412,125 @@ export const databaseCommands = [
     },
   ),
   command(
+    'database table-rows',
+    'List paginated rows from a managed PostgreSQL table.',
+    'corevelos database table-rows <databaseId> <tableName> [--schema <schema>] [--limit <1-200>] [--offset <n>] [--order-by <col>] [--order-dir asc|desc]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, {
+        schema: 'string',
+        limit: 'string',
+        offset: 'string',
+        'order-by': 'string',
+        'order-dir': 'string',
+      })
+      const [databaseId, tableName] = positional(positionals, 2, 'Expected <databaseId> <tableName>.')
+      const orderDir = textFlag(values, 'order-dir')
+      if (orderDir !== undefined && orderDir !== 'asc' && orderDir !== 'desc') {
+        throw new CliError('--order-dir must be asc or desc.')
+      }
+      json(
+        io,
+        await databases().listTableRows(databaseId!, tableName!, {
+          schema: textFlag(values, 'schema'),
+          limit: numberFlag(values, 'limit', 1),
+          offset: numberFlag(values, 'offset', 0),
+          orderBy: textFlag(values, 'order-by'),
+          orderDir: orderDir as 'asc' | 'desc' | undefined,
+          signal: sig(),
+        }),
+      )
+      return 0
+    },
+  ),
+  command(
+    'database row-insert',
+    'Insert one row into a managed PostgreSQL table.',
+    'corevelos database row-insert <databaseId> <tableName> --values <json-object> [--schema <schema>]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, { schema: 'string', values: 'string' })
+      const [databaseId, tableName] = positional(positionals, 2, 'Expected <databaseId> <tableName>.')
+      const rawValues = textFlag(values, 'values')
+      if (!rawValues) throw new CliError('--values <json-object> is required.')
+      let parsed: Record<string, unknown>
+      try {
+        parsed = JSON.parse(rawValues) as Record<string, unknown>
+      } catch {
+        throw new CliError('--values must be a valid JSON object.')
+      }
+      json(
+        io,
+        await databases().insertTableRow(
+          databaseId!,
+          tableName!,
+          { ...(textFlag(values, 'schema') ? { schema: textFlag(values, 'schema') } : {}), values: parsed },
+          sig(),
+        ),
+      )
+      return 0
+    },
+  ),
+  command(
+    'database row-update',
+    'Update one row in a managed PostgreSQL table by primary key.',
+    'corevelos database row-update <databaseId> <tableName> --pk <json-object> --values <json-object> [--schema <schema>]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, { schema: 'string', pk: 'string', values: 'string' })
+      const [databaseId, tableName] = positional(positionals, 2, 'Expected <databaseId> <tableName>.')
+      const rawPk = textFlag(values, 'pk')
+      const rawValues = textFlag(values, 'values')
+      if (!rawPk || !rawValues) throw new CliError('--pk and --values JSON objects are required.')
+      let pk: Record<string, unknown>
+      let rowValues: Record<string, unknown>
+      try {
+        pk = JSON.parse(rawPk) as Record<string, unknown>
+        rowValues = JSON.parse(rawValues) as Record<string, unknown>
+      } catch {
+        throw new CliError('--pk and --values must be valid JSON objects.')
+      }
+      json(
+        io,
+        await databases().updateTableRow(
+          databaseId!,
+          tableName!,
+          {
+            ...(textFlag(values, 'schema') ? { schema: textFlag(values, 'schema') } : {}),
+            primaryKey: pk,
+            values: rowValues,
+          },
+          sig(),
+        ),
+      )
+      return 0
+    },
+  ),
+  command(
+    'database row-delete',
+    'Delete one row from a managed PostgreSQL table by primary key.',
+    'corevelos database row-delete <databaseId> <tableName> --pk <json-object> [--schema <schema>]',
+    async (argv, io) => {
+      const { positionals, values } = args(argv, { schema: 'string', pk: 'string' })
+      const [databaseId, tableName] = positional(positionals, 2, 'Expected <databaseId> <tableName>.')
+      const rawPk = textFlag(values, 'pk')
+      if (!rawPk) throw new CliError('--pk <json-object> is required.')
+      let pk: Record<string, unknown>
+      try {
+        pk = JSON.parse(rawPk) as Record<string, unknown>
+      } catch {
+        throw new CliError('--pk must be a valid JSON object.')
+      }
+      json(
+        io,
+        await databases().deleteTableRow(
+          databaseId!,
+          tableName!,
+          { ...(textFlag(values, 'schema') ? { schema: textFlag(values, 'schema') } : {}), primaryKey: pk },
+          sig(),
+        ),
+      )
+      return 0
+    },
+  ),
+  command(
     'database query',
     'Execute a SQL statement against a managed PostgreSQL database.',
     'corevelos database query <databaseId> <sql> [--read-only] [--max-rows <1-1000>] [--timeout-ms <500-30000>]',

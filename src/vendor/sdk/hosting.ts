@@ -1,14 +1,18 @@
 import {
+  BindHostedServiceSchema,
   CatalogAppIdSchema,
   CatalogDeploymentSchema,
   CreateHostedReleaseSchema,
   CreateHostedServiceSchema,
   DeployCatalogAppSchema,
   GitHubBranchesResponseSchema,
+  GitHubConnectStartSchema,
+  GitHubConnectUrlSchema,
   GitHubInstallationSchema,
   GitHubRepositoriesResponseSchema,
   HostedBuildLogsSchema,
   HostedCatalogSchema,
+  HostedDomainConnectSchema,
   HostedDomainSchema,
   HostedEnvironmentImportSchema,
   HostedEnvironmentPatchSchema,
@@ -24,6 +28,7 @@ import {
   HostedReleaseSchema,
   HostedServiceSchema,
   HostedServiceSourceSchema,
+  HostingConnectorSchema,
   HostingListSchema,
   ProjectIdSchema,
   RedeployHostedServiceSchema,
@@ -52,6 +57,16 @@ export class Hosting {
 
   list(projectId?: string) {
     return this.client.request(HostingListSchema, { path: services, query: { projectId } })
+  }
+
+  /** List active pull request preview services linked to a parent hosted service. */
+  async previews(service: string) {
+    const parent = await this.get(service)
+    const listing = await this.list(parent.projectId)
+    const previews = listing.services
+      .filter((item) => item.previewOfServiceId === parent.id)
+      .sort((a, b) => (a.pullRequestNumber ?? 0) - (b.pullRequestNumber ?? 0))
+    return { parentServiceId: parent.id, previews }
   }
 
   get(service: string) {
@@ -133,6 +148,45 @@ export class Hosting {
   async stop(service: string) {
     await this.client.request(HostedServiceSchema, {
       path: `${servicePath(service)}/binding`,
+      method: 'DELETE',
+      expectEmpty: true,
+    })
+  }
+
+  /** Bind an existing running sandbox directly to a hosted service address. */
+  bind(
+    service: string,
+    sandboxId: string,
+    options?: { startConnector?: boolean; initial?: boolean },
+  ) {
+    return this.client.request(HostingConnectorSchema, {
+      path: `${servicePath(service)}/binding`,
+      method: 'PUT',
+      query: options?.initial ? { initial: 'true' } : undefined,
+      body: BindHostedServiceSchema.parse({
+        sandboxId,
+        ...(options?.startConnector === undefined ? {} : { startConnector: options.startConnector }),
+      }),
+    })
+  }
+
+  /** Disconnect the active sandbox while keeping the service address reserved. */
+  unbind(service: string) {
+    return this.stop(service)
+  }
+
+  /** Generate/rotate private service client credentials (replaces any previous client key). */
+  createClient(service: string) {
+    return this.client.request(HostingConnectorSchema, {
+      path: `${servicePath(service)}/client`,
+      method: 'POST',
+    })
+  }
+
+  /** Revoke the active private service client key. */
+  async revokeClient(service: string) {
+    await this.client.request(HostedServiceSchema, {
+      path: `${servicePath(service)}/client`,
       method: 'DELETE',
       expectEmpty: true,
     })
@@ -287,9 +341,35 @@ export class Hosting {
     })
   }
 
+  /** Start automatic DNS Connect authorization for a custom domain when supported. */
+  dnsConnect(service: string, hostname: string) {
+    return this.client.request(HostedDomainConnectSchema, {
+      path: `${servicePath(service)}/domains/${encodeURIComponent(hostname)}/dns-connect`,
+      method: 'POST',
+    })
+  }
+
   async deleteDomain(service: string, hostname: string) {
     await this.client.request(HostedDomainSchema, {
       path: `${servicePath(service)}/domains/${encodeURIComponent(hostname)}`,
+      method: 'DELETE',
+      expectEmpty: true,
+    })
+  }
+
+  /** Start the GitHub App installation/connection flow. */
+  githubConnect(input: z.input<typeof GitHubConnectStartSchema> = {}) {
+    return this.client.request(GitHubConnectUrlSchema, {
+      path: '/api/v1/hosting/github/connect',
+      method: 'POST',
+      body: GitHubConnectStartSchema.parse(input),
+    })
+  }
+
+  /** Disconnect a GitHub App installation from this workspace. */
+  async disconnectGitHubInstallation(installationId: number) {
+    await this.client.request(HostedServiceSchema, {
+      path: `/api/v1/hosting/github/installations/${installationId}`,
       method: 'DELETE',
       expectEmpty: true,
     })

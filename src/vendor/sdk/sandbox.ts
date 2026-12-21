@@ -1,5 +1,34 @@
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { ExposedPortEndpointSchema } from './contract/index.js'
+
+const SandboxAiGatewayConfigBodySchema = z
+  .object({
+    enabled: z.boolean(),
+    model: z.string().min(1).max(128).optional(),
+    ttlSeconds: z.number().int().min(60).max(86_400).optional(),
+    openSettingsOnDisable: z.boolean().optional(),
+  })
+  .strict()
+
+const SandboxAiGatewayStatusSchema = z.object({
+  configured: z.boolean(),
+  enabled: z.boolean(),
+  mode: z.enum(['auto', 'byok']),
+  model: z.string().nullable(),
+  baseUrl: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+  availableModels: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      provider: z.string(),
+    }),
+  ),
+})
+
+export type SandboxAiGatewayConfigBody = z.infer<typeof SandboxAiGatewayConfigBodySchema>
+export type SandboxAiGatewayStatus = z.infer<typeof SandboxAiGatewayStatusSchema>
 /**
  * The `Sandbox` class — the E2B vocabulary over Corevelos routes.
  *
@@ -680,6 +709,27 @@ export class Sandbox {
     })
     this.domain = info.domain
     return info
+  }
+
+  /** Read Auto Managed AI Gateway vs BYOK status for a desktop sandbox. */
+  async getAiGateway(signal?: AbortSignal): Promise<SandboxAiGatewayStatus> {
+    return this.client.request(SandboxAiGatewayStatusSchema, {
+      path: sandboxPath(this.sandboxId, '/ai-gateway'),
+      signal,
+    })
+  }
+
+  /** Toggle Auto Managed AI Gateway or switch back to BYOK on a desktop sandbox. */
+  async setAiGateway(
+    body: SandboxAiGatewayConfigBody,
+    signal?: AbortSignal,
+  ): Promise<SandboxAiGatewayStatus> {
+    return this.client.request(SandboxAiGatewayStatusSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/ai-gateway'),
+      body: SandboxAiGatewayConfigBodySchema.parse(body),
+      signal,
+    })
   }
 
   // ── Static surface ───────────────────────────────────────────────────────

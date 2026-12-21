@@ -66,17 +66,17 @@ export const COMMANDS: readonly CommandSpec[] = [
 /** Longest command path, for aligned help output. */
 const PATH_WIDTH = Math.max(...COMMANDS.map((command) => command.path.length))
 
-/** Root help is an overview; --all lists the 35 supported actions. */
+/** Root help is an overview; --all lists every executable command. */
 const HELP_SECTIONS = [
   {
     title: 'sandbox and development commands',
     groups: {
       auth: 'Sign in, select an organization and configure the endpoint.',
       workspace: 'List accessible workspaces and projects.',
-      sandbox: 'Create, inspect, connect and manage sandbox lifecycle.',
-      database: 'Provision and manage Managed PostgreSQL 17 databases.',
-      byoc: 'Connect and operate Self-Serve BYOC compute nodes and sandboxes.',
-      hosting: 'Deploy hosted services and manage releases, sizing and rollback.',
+      sandbox: 'Create, inspect, connect, network, token and manage sandbox lifecycle.',
+      database: 'Provision and manage Managed PostgreSQL 17 databases and rows.',
+      byoc: 'Manage Self-Serve BYOC compute nodes, enrollment tokens, and BYOC sandboxes.',
+      hosting: 'Deploy hosted services, custom domains, VM bindings, env, registries and GitHub sources.',
       limits: 'Read deployment and workspace VM lifetime limits.',
       exec: 'Run a shell command in a sandbox.',
       files: 'Upload and download sandbox files.',
