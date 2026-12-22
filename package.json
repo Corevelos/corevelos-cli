@@ -35,5 +35,23 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Corevelos/corevelos-cli.git"
-  }
+  },
+  "homepage": "https://github.com/Corevelos/corevelos-cli#readme",
+  "bugs": {
+    "url": "https://github.com/Corevelos/corevelos-cli/issues"
+  },
+  "keywords": [
+    "corevelos",
+    "cli",
+    "sandbox",
+    "microvm",
+    "kvm",
+    "ai-agents",
+    "mcp",
+    "byoc",
+    "postgresql",
+    "agent-skills",
+    "paas",
+    "code-execution"
+  ]
 }
