@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.1 (2026-12-26)
+
+- Pins the API-provided per-sandbox SSH host key: when `sandbox ssh-token-create` / `sandbox ssh` receives `hostKey` in the SSH grant response, the CLI writes it to a temporary `known_hosts` entry and runs `ssh` with `StrictHostKeyChecking=yes`; if `hostKey` is absent (older API), it keeps the persistent `known_hosts` file and `StrictHostKeyChecking=accept-new`. Vendored contract accepts optional `hostKey` on SSH token/key create responses.
+- Bumped default `X-Corevelos-Client` / `User-Agent` headers to `corevelos-cli/1.9.1`, vendored SDK to `corevelos-sdk-ts/1.9.1`, and MCP bridge to `corevelos-mcp/1.9.1`.
+
 ## 1.9.0 (2026-12-26)
 
 - Added `corevelos sandbox resize <id> [--cpu <millicores>] [--memory <MiB>] [--json]` (requires at least one target, validates whole-vCPU millicores and 128 MiB memory steps, prints `Resized <id> to <n> vCPU, <m> MiB.` or the JSON resize response), plus the vendored SDK `Sandbox.resize()` method and vendored MCP `resize_sandbox` tool (the bundled bridge now exposes 66 tools). The CLI catalog is now 174 executable commands (up from 173).
