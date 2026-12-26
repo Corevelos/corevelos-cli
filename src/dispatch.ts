@@ -24,6 +24,8 @@ import { sandboxCommands } from './commands/sandboxes.js'
 import { hostingCommands } from './commands/hosting.js'
 import { databaseCommands } from './commands/databases.js'
 import { byocCommands } from './commands/byoc.js'
+import { ciCommands } from './commands/ci.js'
+import { runCommands } from './commands/run.js'
 
 /** The complete executable catalog; also the sole input to help and completion. */
 export const COMMANDS: readonly CommandSpec[] = [
@@ -53,6 +55,8 @@ export const COMMANDS: readonly CommandSpec[] = [
   ...sandboxCommands,
   ...databaseCommands,
   ...byocCommands,
+  ...ciCommands,
+  ...runCommands,
   ...hostingCommands,
   ...lifecycleCommands,
   ...executionCommands,
@@ -76,9 +80,11 @@ const HELP_SECTIONS = [
       sandbox: 'Create, inspect, connect, network, token and manage sandbox lifecycle.',
       database: 'Provision and manage Managed PostgreSQL 17 databases and rows.',
       byoc: 'Manage Self-Serve BYOC compute nodes, enrollment tokens, and BYOC sandboxes.',
+      ci: 'Run GitHub Actions CI jobs on microVMs, connect GitHub, and manage public-repo safety.',
       hosting: 'Deploy hosted services, custom domains, VM bindings, env, registries and GitHub sources.',
       limits: 'Read deployment and workspace VM lifetime limits.',
       exec: 'Run a shell command in a sandbox.',
+      run: 'Run a command in a fresh microVM, optionally uploading a git checkout (CLI-from-any-CI).',
       files: 'Upload and download sandbox files.',
       snapshot: 'Create, list and delete sandbox snapshots.',
       preview: 'Get a preview URL for a sandbox port.',

@@ -319,3 +319,4 @@ export {
   type DeployCatalogApp,
 } from './hosting.js';
 export * from './ssh.js';
+export * from './ci.js';

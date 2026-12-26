@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 (2026-12-26)
+
+- Added Cloud CI runner commands: `ci overview`, `ci jobs`, `ci job`, `ci logs`, `ci connect`, `ci installations`, `ci disconnect`, `ci public`, and `ci doctor` diagnostics (six checks across GitHub App configuration, installations, runner template, enabled sizes, management access, and recent refusals; exit 1 only when an error check is present). The CLI catalog is now 172 executable commands (up from 162).
+- Added top-level CLI-from-any-CI `run`: runs one command in a fresh disposable microVM with `--from`, CI size tiers `--type`, `--timeout`, `--push <dir>` git checkout upload + quoted extraction + workdir cwd, `-e/--env`, `--keep`, `--json`, and default cleanup that preserves the command exit code (warnings on cleanup failure; 404-tolerant).
+- Synced vendored TypeScript SDK (`1.7.0`, `Ci` client plus CI contract schemas/types) and vendored MCP server (`1.7.0`, 65 tools including 8 `ci_*` tools and the `ci` tool group).
+- Bumped default `X-Corevelos-Client` / `User-Agent` headers to `corevelos-cli/1.7.0`, vendored SDK `corevelos-sdk-ts/1.7.0`, and MCP bridge `corevelos-mcp/1.7.0`.
+
 ## 1.6.0 (2026-12-26)
 
 - Added SSH gateway sandbox commands: `sandbox ssh-token-create`, `sandbox ssh-token-list`, `sandbox ssh-token-revoke`, `sandbox ssh-token-revoke-all`, `sandbox ssh-key-add`, `sandbox ssh-key-list`, `sandbox ssh-key-revoke`, `sandbox ssh-key-revoke-all`, and `sandbox ssh` (mints a temporary token, launches OpenSSH, and revokes the token when the child exits).

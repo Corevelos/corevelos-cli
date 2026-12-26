@@ -34,6 +34,54 @@ corevelos byoc sandbox-create --node <nodeId> --template base
 corevelos byoc sandbox-exec <sandboxId> "uname -a"
 ```
 
+## Cloud CI runners (`ci *`) and CLI-from-any-CI `run`
+
+Cloud CI requires a deployment configured with the Corevelos CI GitHub App, a
+runner template, and enabled size tiers. Reads work with a project-bound
+`COREVELOS_API_KEY` or an interactive session; `ci connect`, `ci disconnect`,
+and `ci public` updates require an interactive workspace owner/administrator
+session (API keys receive 403).
+
+```sh
+corevelos ci overview
+corevelos ci jobs --status refused --repo owner/repo --limit 20
+corevelos ci job <jobId>
+corevelos ci logs <jobId>
+corevelos ci public
+corevelos ci connect                       # print the GitHub App install URL (session)
+corevelos ci installations
+corevelos ci disconnect <installationId>   # session
+corevelos ci public --allow-public false --users octocat,hubot --json  # session
+corevelos ci doctor
+corevelos ci doctor --json
+```
+
+`ci doctor` reports six checks: GitHub App configuration, connected
+installations, runner template availability, enabled sizes, interactive
+management access, and recent refused jobs. Warnings keep exit code 0; any
+error exits 1. `--json` returns `{ ok, checks, overview }`.
+
+`run` executes one command in a fresh, disposable microVM. `--push <dir>`
+uploads the git-tracked and untracked non-ignored files from a git work tree,
+extracts them in the guest, and runs the command there. Size tiers match the CI
+runner (`small`, `medium`, `large`, `xlarge`; default `medium`); `--timeout`
+accepts `30s`, `10m`, `1h` or bare seconds (default 10m, bounded by the
+deployment's `MAX_COMMAND_TIMEOUT_MS`). `-e/--env K=V` reaches only the command.
+The sandbox is deleted in `finally` unless `--keep` is given, and the command's
+exit code is the CLI exit code.
+
+```sh
+corevelos run --push . --timeout 10m -- bash -lc 'npm ci && npm test'
+corevelos run --from corevelos-docker --type large -e CI=1 -- npm test
+corevelos run --json --keep -- echo kept
+```
+
+`--from <template-ref>` overrides the default template resolved from the CI
+overview. With `--json`, stdout is only the result object (`sandboxId`, `kept`,
+`template`, `type`/`size`, `cpuMilli`, `memoryMiB`, `pushed`, `exitCode`,
+`durationMs`, `stdout`, `stderr`); human mode streams raw command output and
+prints `sandbox: <id> (deleted|kept)` on stderr.
+
 ## SSH access through the Corevelos gateway
 
 Requires a deployment/API with the SSH gateway enabled and an SSH-ready template
@@ -74,6 +122,11 @@ corevelos skills install --agent claude --agent cursor --agent opencode --dry-ru
 ```
 
 `corevelos mcp start` also serves all 11 bundled skills directly over MCP using `SEP-2640` (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, `skill://` resources) plus `list_skills` / `get_skill` fallback tools. Alternatively, install directly via `npx skills add Corevelos/skills`.
+
+The bundled MCP bridge (65 tools) also exposes the Cloud CI group (`--group ci`,
+`--read-only` supported): `ci_get_overview`, `ci_list_jobs`, `ci_get_job`,
+`ci_get_job_logs`, `ci_get_public_repos`, `ci_set_public_repos`,
+`ci_connect_github`, and `ci_disconnect_github`.
 
 Use `corevelos mcp config --client claude`, `--client cursor`, or `--client vscode` to generate local MCP configuration.
 The CLI bundles the standalone MCP bridge and vendored public SDK so it installs with zero runtime dependencies.

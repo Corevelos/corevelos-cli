@@ -242,7 +242,7 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
       capabilities: {},
       clientInfo: { name: 'cli-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.6.0')
+    assert.equal(init.result.serverInfo.version, '1.7.0')
     assert.ok('io.modelcontextprotocol/skills' in init.result.capabilities.extensions)
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
 
@@ -266,7 +266,7 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
   }
 })
 
-test('built CLI exercises corevelos byoc commands and sends corevelos-cli/1.6.0 header', async () => {
+test('built CLI exercises corevelos byoc commands and sends corevelos-cli/1.7.0 header', async () => {
   const now = '2026-12-19T00:00:00.000Z'
   const seenTags = []
   const pricingConfig = {
@@ -427,7 +427,7 @@ test('built CLI exercises corevelos byoc commands and sends corevelos-cli/1.6.0 
     assert.equal(JSON.parse(killed.stdout).killed, true)
 
     assert.ok(seenTags.length === 5)
-    assert.ok(seenTags.every(t => t === 'corevelos-cli/1.6.0'))
+    assert.ok(seenTags.every(t => t === 'corevelos-cli/1.7.0'))
   } finally {
     fixture.closeAllConnections()
     await new Promise(resolve => fixture.close(resolve))

@@ -15,13 +15,41 @@ export { NEVER_TIMEOUT, RootfsSizeSchema, parseRootfsSizeMib, formatRootfsSizeMi
 export { Databases, CURATED_POSTGRES_EXTENSIONS } from './databases.js'
 export type { ListDatabasesOptions } from './databases.js'
 export { Byoc } from './byoc.js'
+export { Ci } from './ci.js'
 export type {
   ByocPricingPreviewInput,
   CreateByocEnrollmentTokenInput,
   CreateByocSandboxInput,
   ByocRunCommandInput,
 } from './byoc.js'
+export type { CiJobsQueryInput, CiPublicSettingsUpdateInput } from './ci.js'
 export { ByocCloudProviderSchema } from './contract/index.js'
+export {
+  CiConnectResponseSchema,
+  CiDisconnectResponseSchema,
+  CiInstallationParamsSchema,
+  CiInstallationSchema,
+  CiJobDetailSchema,
+  CiJobEventSchema,
+  CiJobIdSchema,
+  CiJobLogsResponseSchema,
+  CiJobParamsSchema,
+  CiJobSchema,
+  CiJobStatusFilterSchema,
+  CiJobStatusSchema,
+  CiJobsQuerySchema,
+  CiJobsResponseSchema,
+  CiOverviewSchema,
+  CiOverviewStatsSchema,
+  CiPublicSettingsSchema,
+  CiPublicSettingsUpdateSchema,
+  CiPublicStateSchema,
+  CiReasonCodeSchema,
+  CiRunIdSchema,
+  CiRunnerInfoSchema,
+  CiRunnerSizeSchema,
+  CiSizeSchema,
+} from './contract/index.js'
 export type {
   ClientInput,
   SandboxBulkKillOptions,
@@ -223,6 +251,24 @@ export type {
   ByocEligibilityUnlockedVia,
   ByocEligibility,
   ByocSummaryResponse,
+  CiConnectResponse,
+  CiDisconnectResponse,
+  CiInstallation,
+  CiJob,
+  CiJobDetail,
+  CiJobEvent,
+  CiJobLogsResponse,
+  CiJobsResponse,
+  CiJobStatus,
+  CiJobStatusFilter,
+  CiOverview,
+  CiOverviewStats,
+  CiPublicSettings,
+  CiPublicState,
+  CiReasonCode,
+  CiRunnerInfo,
+  CiRunnerSize,
+  CiSize,
 } from './contract/index.js'
 
 export type { KeyUsageIntervals } from './account.js'
