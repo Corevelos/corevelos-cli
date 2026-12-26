@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 (2026-12-26)
+
+- Added SSH gateway sandbox commands: `sandbox ssh-token-create`, `sandbox ssh-token-list`, `sandbox ssh-token-revoke`, `sandbox ssh-token-revoke-all`, `sandbox ssh-key-add`, `sandbox ssh-key-list`, `sandbox ssh-key-revoke`, `sandbox ssh-key-revoke-all`, and `sandbox ssh` (mints a temporary token, launches OpenSSH, and revokes the token when the child exits).
+- Synced vendored TypeScript SDK (`1.6.0`, SSH token/key methods) and vendored MCP server (`1.6.0`, 57 tools including 8 SSH tools).
+- Bumped default `X-Corevelos-Client` / `User-Agent` header to `corevelos-cli/1.6.0`.
+
 ## 1.5.0 (2026-12-21)
 
 - Fixed `hosting github-port-suggestion` request payload to wrap GitHub source fields in `source: { kind: "github", ... }` and added `--builder`, `--dockerfile`, and `--command`.

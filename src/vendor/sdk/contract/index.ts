@@ -318,3 +318,4 @@ export {
   type HostedPublicGitHubRepo,
   type DeployCatalogApp,
 } from './hosting.js';
+export * from './ssh.js';

@@ -56,11 +56,21 @@ import {
   CreateSandboxResponseSchema,
   CreateSandboxTokenBodySchema,
   CreateSandboxTokenResponseSchema,
+  CreateSshKeyBodySchema,
+  CreateSshKeyResponseSchema,
+  CreateSshTokenBodySchema,
+  CreateSshTokenResponseSchema,
   ForkSandboxResponseSchema,
   type BulkKillSandboxesBodyInput,
   type BulkKillSandboxesResponse,
   type CreatePreviewTokenResponse,
   type CreateSandboxTokenResponse,
+  type CreateSshKeyResponse,
+  type CreateSshTokenResponse,
+  type ListSshKeysResponse,
+  type ListSshTokensResponse,
+  type RevokeAllSshGrantsResponse,
+  type RevokeSshGrantResponse,
   type SandboxBrowserTokenScope,
   type ForkSandboxResponse, type ForkSandboxBodyInput,
   CreateSnapshotResponseSchema,
@@ -68,8 +78,12 @@ import {
   ListSandboxGroupsResponseSchema,
   ListSandboxesResponseSchema,
   ListSandboxesQuerySchema,
+  ListSshKeysResponseSchema,
+  ListSshTokensResponseSchema,
   PauseResponseSchema,
   PreviewUrlsResponseSchema,
+  RevokeAllSshGrantsResponseSchema,
+  RevokeSshGrantResponseSchema,
   ResumeResponseSchema,
   RollbackResponseSchema,
   RunCodeResponseSchema,
@@ -664,6 +678,102 @@ export class Sandbox {
       path: sandboxPath(this.sandboxId, '/tokens'),
       body,
       signal: options.signal,
+    })
+  }
+
+  /**
+   * Mint a short-lived per-sandbox SSH token (`cvssh_...`). The plaintext token
+   * is returned once and is the SSH username at the gateway. Use `command` for
+   * a ready-to-run client invocation or `host`/`port`/`username` directly.
+   */
+  async createSshToken(
+    options: { label?: string; ttlSeconds?: number; signal?: AbortSignal } = {},
+  ): Promise<CreateSshTokenResponse> {
+    const body = CreateSshTokenBodySchema.parse({
+      ...(options.label === undefined ? {} : { label: options.label }),
+      ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+    })
+    return this.client.request(CreateSshTokenResponseSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/ssh-tokens'),
+      body,
+      signal: options.signal,
+    })
+  }
+
+  /** List SSH token metadata (never the plaintext token) and the gateway endpoint, when enabled. */
+  async listSshTokens(signal?: AbortSignal): Promise<ListSshTokensResponse> {
+    return this.client.request(ListSshTokensResponseSchema, {
+      path: sandboxPath(this.sandboxId, '/ssh-tokens'),
+      signal,
+    })
+  }
+
+  /** Revoke one SSH token. Existing SSH connections are not cut mid-stream; new ones fail immediately. */
+  async revokeSshToken(tokenId: string, signal?: AbortSignal): Promise<RevokeSshGrantResponse> {
+    return this.client.request(RevokeSshGrantResponseSchema, {
+      method: 'DELETE',
+      path: sandboxPath(this.sandboxId, `/ssh-tokens/${encodeURIComponent(tokenId)}`),
+      signal,
+    })
+  }
+
+  /** Revoke every SSH token for this sandbox. */
+  async revokeAllSshTokens(signal?: AbortSignal): Promise<RevokeAllSshGrantsResponse> {
+    return this.client.request(RevokeAllSshGrantsResponseSchema, {
+      method: 'DELETE',
+      path: sandboxPath(this.sandboxId, '/ssh-tokens'),
+      signal,
+    })
+  }
+
+  /**
+   * Authorize a customer-owned OpenSSH public key for gateway login to this
+   * sandbox. The SSH username for the grant is the sandbox id; the matching
+   * private key never leaves the caller's machine.
+   */
+  async createSshKey(options: {
+    publicKey: string
+    label?: string
+    ttlSeconds?: number
+    signal?: AbortSignal
+  }): Promise<CreateSshKeyResponse> {
+    const body = CreateSshKeyBodySchema.parse({
+      publicKey: options.publicKey,
+      ...(options.label === undefined ? {} : { label: options.label }),
+      ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+    })
+    return this.client.request(CreateSshKeyResponseSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/ssh-keys'),
+      body,
+      signal: options.signal,
+    })
+  }
+
+  /** List authorized SSH public key metadata and the gateway endpoint, when enabled. */
+  async listSshKeys(signal?: AbortSignal): Promise<ListSshKeysResponse> {
+    return this.client.request(ListSshKeysResponseSchema, {
+      path: sandboxPath(this.sandboxId, '/ssh-keys'),
+      signal,
+    })
+  }
+
+  /** Revoke one authorized SSH public key. */
+  async revokeSshKey(keyId: string, signal?: AbortSignal): Promise<RevokeSshGrantResponse> {
+    return this.client.request(RevokeSshGrantResponseSchema, {
+      method: 'DELETE',
+      path: sandboxPath(this.sandboxId, `/ssh-keys/${encodeURIComponent(keyId)}`),
+      signal,
+    })
+  }
+
+  /** Revoke every authorized SSH public key for this sandbox. */
+  async revokeAllSshKeys(signal?: AbortSignal): Promise<RevokeAllSshGrantsResponse> {
+    return this.client.request(RevokeAllSshGrantsResponseSchema, {
+      method: 'DELETE',
+      path: sandboxPath(this.sandboxId, '/ssh-keys'),
+      signal,
     })
   }
 

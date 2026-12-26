@@ -11,6 +11,8 @@ import {
   type SandboxDto,
 } from '../vendor/sdk/contract/index.js'
 import { z } from 'zod'
+import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 const AiModelIdSchema = z.string().min(1).max(128)
 import { Sandbox, client, runtime } from '../runtime.js'
 /**
@@ -66,6 +68,27 @@ function requireId(argv: readonly string[], what: string): string {
     throw new CliError(`${what} requires a sandbox id as its first argument.`)
   }
   return id
+}
+
+function sshLabel(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return undefined
+  if (trimmed.length > 80) throw new CliError('--label must be at most 80 characters.')
+  return trimmed
+}
+
+function sshTtlSeconds(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed < 60 || parsed > 86_400) {
+    throw new CliError('--ttl-seconds must be an integer between 60 and 86400.')
+  }
+  return parsed
+}
+
+function sshTargetHost(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
 }
 
 /** Parse repeated KEY=value flags without ever printing the values. */
@@ -842,6 +865,228 @@ const aiGatewaySetCmd = command(
   },
 )
 
+const sshTokenCreateCmd = command(
+  'sandbox ssh-token-create',
+  'Mint a short-lived per-sandbox SSH token (plaintext is returned once).',
+  'corevelos sandbox ssh-token-create <id> [--label <label>] [--ttl-seconds <n>]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { label: 'string', 'ttl-seconds': 'string' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const label = sshLabel(textFlag(values, 'label'))
+    const ttlSeconds = sshTtlSeconds(textFlag(values, 'ttl-seconds'))
+    const created = await Sandbox.connect(id!).createSshToken({
+      ...(label === undefined ? {} : { label }),
+      ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
+      signal: runtime.getStore()?.signal,
+    })
+    json(io, created)
+    return 0
+  },
+)
+
+const sshTokenListCmd = command(
+  'sandbox ssh-token-list',
+  'List SSH token metadata for a sandbox (plaintext tokens are never returned).',
+  'corevelos sandbox ssh-token-list <id> [--json]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { json: 'boolean' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const page = await Sandbox.connect(id!).listSshTokens(runtime.getStore()?.signal)
+    if (values.json === true) {
+      json(io, page)
+      return 0
+    }
+    if (page.gateway !== undefined) {
+      io.err(`gateway: ${page.gateway.host}:${page.gateway.port}\n`)
+    }
+    if (page.items.length === 0) {
+      printLine(io, 'no SSH tokens')
+      return 0
+    }
+    for (const item of page.items) {
+      const state = item.revokedAt !== null ? 'revoked' : item.active ? 'active' : 'expired'
+      printLine(
+        io,
+        `${item.id}  ${state}  ${item.label ?? '-'}  expires=${item.expiresAt ?? 'never'}  lastUsed=${item.lastUsedAt ?? 'never'}`,
+      )
+    }
+    return 0
+  },
+)
+
+const sshTokenRevokeCmd = command(
+  'sandbox ssh-token-revoke',
+  'Revoke one SSH token so new SSH connections using it are rejected.',
+  'corevelos sandbox ssh-token-revoke <id> <tokenId>',
+  async (argv, io) => {
+    const { positionals } = args(argv, {})
+    const [id, tokenId] = positional(positionals, 2, 'Expected <id> <tokenId>.')
+    json(io, await Sandbox.connect(id!).revokeSshToken(tokenId!, runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const sshTokenRevokeAllCmd = command(
+  'sandbox ssh-token-revoke-all',
+  'Revoke every SSH token for a sandbox.',
+  'corevelos sandbox ssh-token-revoke-all <id>',
+  async (argv, io) => {
+    const { positionals } = args(argv, {})
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    json(io, await Sandbox.connect(id!).revokeAllSshTokens(runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const sshKeyAddCmd = command(
+  'sandbox ssh-key-add',
+  'Authorize an OpenSSH public key for SSH access (SSH username = sandbox id).',
+  'corevelos sandbox ssh-key-add <id> (--public-key <line> | --public-key-file <path>) [--label <label>] [--ttl-seconds <n>]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, {
+      'public-key': 'string',
+      'public-key-file': 'string',
+      label: 'string',
+      'ttl-seconds': 'string',
+    })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const inline = textFlag(values, 'public-key')
+    const file = textFlag(values, 'public-key-file')
+    if ((inline === undefined) === (file === undefined)) {
+      throw new CliError('Provide exactly one of --public-key <line> or --public-key-file <path>.')
+    }
+    let publicKey: string
+    if (file === undefined) {
+      publicKey = inline!.trim()
+    } else {
+      try {
+        publicKey = (await readFile(file, 'utf8')).trim()
+      } catch {
+        throw new CliError(`Could not read public key file ${file}.`)
+      }
+    }
+    if (publicKey.length === 0) throw new CliError('Public key is empty.')
+    const label = sshLabel(textFlag(values, 'label'))
+    const ttlSeconds = sshTtlSeconds(textFlag(values, 'ttl-seconds'))
+    const created = await Sandbox.connect(id!).createSshKey({
+      publicKey,
+      ...(label === undefined ? {} : { label }),
+      ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
+      signal: runtime.getStore()?.signal,
+    })
+    json(io, created)
+    return 0
+  },
+)
+
+const sshKeyListCmd = command(
+  'sandbox ssh-key-list',
+  'List authorized SSH public keys for a sandbox.',
+  'corevelos sandbox ssh-key-list <id> [--json]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { json: 'boolean' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const page = await Sandbox.connect(id!).listSshKeys(runtime.getStore()?.signal)
+    if (values.json === true) {
+      json(io, page)
+      return 0
+    }
+    if (page.gateway !== undefined) {
+      io.err(`gateway: ${page.gateway.host}:${page.gateway.port}\n`)
+    }
+    if (page.items.length === 0) {
+      printLine(io, 'no SSH public keys')
+      return 0
+    }
+    for (const item of page.items) {
+      const state = item.revokedAt !== null ? 'revoked' : item.active ? 'active' : 'expired'
+      printLine(
+        io,
+        `${item.id}  ${state}  ${item.label ?? '-'}  ${item.fingerprint}  expires=${item.expiresAt ?? 'never'}  lastUsed=${item.lastUsedAt ?? 'never'}`,
+      )
+    }
+    return 0
+  },
+)
+
+const sshKeyRevokeCmd = command(
+  'sandbox ssh-key-revoke',
+  'Revoke one authorized SSH public key.',
+  'corevelos sandbox ssh-key-revoke <id> <keyId>',
+  async (argv, io) => {
+    const { positionals } = args(argv, {})
+    const [id, keyId] = positional(positionals, 2, 'Expected <id> <keyId>.')
+    json(io, await Sandbox.connect(id!).revokeSshKey(keyId!, runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const sshKeyRevokeAllCmd = command(
+  'sandbox ssh-key-revoke-all',
+  'Revoke every authorized SSH public key for a sandbox.',
+  'corevelos sandbox ssh-key-revoke-all <id>',
+  async (argv, io) => {
+    const { positionals } = args(argv, {})
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    json(io, await Sandbox.connect(id!).revokeAllSshKeys(runtime.getStore()?.signal))
+    return 0
+  },
+)
+
+const sshCmd = command(
+  'sandbox ssh',
+  'Connect with the system ssh client through the Corevelos gateway using a temporary token.',
+  'corevelos sandbox ssh <id> [--label <label>] [--ttl-seconds <n>] [-- <command...>]',
+  async (argv, io) => {
+    const id = requireId(argv, 'sandbox ssh')
+    const rest = argv.slice(1)
+    const divider = rest.indexOf('--')
+    const before = divider === -1 ? rest : rest.slice(0, divider)
+    const remoteCommand = divider === -1 ? [] : rest.slice(divider + 1)
+    const { values, positionals } = parseArgs({
+      args: [...before],
+      options: {
+        label: { type: 'string' },
+        'ttl-seconds': { type: 'string' },
+      },
+      allowPositionals: true,
+    })
+    if (positionals.length > 0) {
+      throw new CliError('Place the remote command after --, e.g. corevelos sandbox ssh <id> -- ls -la.')
+    }
+    const rawLabel = values.label
+    const rawTtl = values['ttl-seconds']
+    const label = sshLabel(typeof rawLabel === 'string' ? rawLabel : undefined)
+    const ttlSeconds = sshTtlSeconds(typeof rawTtl === 'string' ? rawTtl : undefined)
+    let tokenId: string | undefined
+    try {
+      const created = await Sandbox.connect(id).createSshToken({
+        label: label ?? 'corevelos-cli-ssh',
+        ttlSeconds: ttlSeconds ?? 300,
+        signal: runtime.getStore()?.signal,
+      })
+      tokenId = created.record.id
+      const host = sshTargetHost(created.host)
+      const sshArgs = ['-p', String(created.port), `${created.username}@${host}`, ...remoteCommand]
+      return await new Promise<number>((resolve, reject) => {
+        const child = spawn('ssh', sshArgs, { stdio: 'inherit' })
+        child.once('error', (error) => reject(new CliError(`Could not launch ssh: ${error.message}`)))
+        child.once('close', (code) => resolve(code ?? 1))
+      })
+    } finally {
+      if (tokenId !== undefined) {
+        try {
+          await Sandbox.connect(id).revokeSshToken(tokenId)
+        } catch (error) {
+          io.err(
+            `warning: could not revoke temporary SSH token: ${error instanceof Error ? error.message : String(error)}\n`,
+          )
+        }
+      }
+    }
+  },
+)
+
 export const sandboxCommands: readonly CommandSpec[] = [
   create,
   list,
@@ -857,6 +1102,15 @@ export const sandboxCommands: readonly CommandSpec[] = [
   networkSetCmd,
   previewTokenCmd,
   tokenCreateCmd,
+  sshTokenCreateCmd,
+  sshTokenListCmd,
+  sshTokenRevokeCmd,
+  sshTokenRevokeAllCmd,
+  sshKeyAddCmd,
+  sshKeyListCmd,
+  sshKeyRevokeCmd,
+  sshKeyRevokeAllCmd,
+  sshCmd,
   aiGatewayCmd,
   aiGatewaySetCmd,
   kill,

@@ -34,6 +34,34 @@ corevelos byoc sandbox-create --node <nodeId> --template base
 corevelos byoc sandbox-exec <sandboxId> "uname -a"
 ```
 
+## SSH access through the Corevelos gateway
+
+Requires a deployment/API with the SSH gateway enabled and an SSH-ready template
+(for example `corevelos-ssh`); see the [SSH Access guide](https://github.com/Corevelos/Corevelos/blob/main/docs/ssh.md).
+
+```sh
+# Mint a short-lived token (returned once; use the returned host/port or command)
+corevelos sandbox ssh-token-create <sandboxId> --label laptop --ttl-seconds 3600
+
+# Open a shell or run a remote command. A temporary token is minted and revoked
+# automatically when the local ssh child exits.
+corevelos sandbox ssh <sandboxId>
+corevelos sandbox ssh <sandboxId> -- uname -a
+
+# Or authorize your own public key (the SSH username is the sandbox id)
+corevelos sandbox ssh-key-add <sandboxId> --public-key-file ~/.ssh/id_ed25519.pub --label laptop
+ssh -i ~/.ssh/id_ed25519 -p 2222 '<sandboxId>'@ssh.example.com
+
+# Inspect/revoke tokens and keys
+corevelos sandbox ssh-token-list <sandboxId> --json
+corevelos sandbox ssh-token-revoke <sandboxId> <tokenId>
+corevelos sandbox ssh-key-list <sandboxId> --json
+corevelos sandbox ssh-key-revoke <sandboxId> <keyId>
+```
+
+`ssh-token-revoke-all` and `ssh-key-revoke-all` revoke every grant of that type.
+See `corevelos sandbox ssh --help` and the token/key commands for all flags.
+
 ## Agent Skills
 
 Install all 11 bundled Corevelos [Agent Skills](https://agentskills.io) (including `corevelos-databases`) offline (zero credentials required):
