@@ -466,7 +466,7 @@ export function createMcpServer(options: Options = {}): McpServer {
       ...(gateway === undefined ? {} : { gateway }),
     }
   }
-  register('create_ssh_token', sshTokenCreate, 'Mint a short-lived SSH access grant for a sandbox and return a one-time OpenSSH private key for direct SSH over WebSocket to the guest sshd through CubeProxy. The returned privateKey is shown only once; its public half is injected into the guest authorized_keys until the grant expires or is revoked. Connect with ssh -i <private-key> -o ProxyCommand=\'corevelos sandbox ssh-proxy <sandboxId>\' <username>@<sandboxId> or the returned command. No guest password login is involved; requires an SSH-ready template (for example corevelos-ssh).', ({ sandboxId, label, ttlSeconds }) => ({
+  register('create_ssh_token', sshTokenCreate, 'Mint a short-lived SSH access grant for a sandbox and return a one-time OpenSSH private key for direct SSH over WebSocket to the guest sshd through CubeProxy. The returned privateKey is shown only once; its public half is injected into the guest authorized_keys until the grant expires or is revoked. Connect with ssh -i <private-key> -o ProxyCommand=\'corevelos sandbox ssh-proxy <sandboxId>\' <username>@<sandboxId> or the returned command. No guest password login is involved; requires an SSH-ready template (for example corevelos-docker or corevelos-opencode).', ({ sandboxId, label, ttlSeconds }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-tokens', method: 'POST',
     body: { ...(label === undefined ? {} : { label }), ...(ttlSeconds === undefined ? {} : { ttlSeconds }) },
   }), value => {

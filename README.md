@@ -85,8 +85,9 @@ prints `sandbox: <id> (deleted|kept)` on stderr.
 ## SSH access over WebSocket
 
 Requires a deployment/API with direct SSH access enabled and an SSH-ready
-template (for example `corevelos-ssh`) that runs `sshd` on port `22` and a
-WebSocket-to-TCP bridge on port `8081`; see the
+template (for example `corevelos-docker`, `corevelos-opencode`, or
+`corevelos-codex-cli`) that runs `sshd` on port `22` and a WebSocket-to-TCP
+bridge on port `8081`; see the
 [SSH Access guide](https://github.com/Corevelos/Corevelos/blob/main/docs/ssh.md).
 SSH connects directly to the guest `sshd` through CubeProxy at
 `wss://<wsPort>-<sandboxId>.<domain>` (port `443`, default `wsPort` `8081`).
