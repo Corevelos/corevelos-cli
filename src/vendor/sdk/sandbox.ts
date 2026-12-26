@@ -682,9 +682,14 @@ export class Sandbox {
   }
 
   /**
-   * Mint a short-lived per-sandbox SSH token (`cvssh_...`). The plaintext token
-   * is returned once and is the SSH username at the gateway. Use `command` for
-   * a ready-to-run client invocation or `host`/`port`/`username` directly.
+   * Mint a short-lived per-sandbox SSH token for direct SSH over WebSocket to
+   * the guest's `sshd` through CubeProxy. The response carries a one-time
+   * OpenSSH `privateKey` (its public half is injected into the guest's
+   * `/root/.ssh/authorized_keys` and expires at the guest), plus `host`
+   * (`8081-<sandboxId>.<domain>`), `port` (443), `username` (`root`),
+   * `proxyCommand`, and a ready-to-run `command` (`corevelos sandbox ssh
+   * <sandboxId>`). Save `privateKey` with `0o600` permissions; it is never
+   * returned again.
    */
   async createSshToken(
     options: { label?: string; ttlSeconds?: number; signal?: AbortSignal } = {},
@@ -701,7 +706,11 @@ export class Sandbox {
     })
   }
 
-  /** List SSH token metadata (never the plaintext token) and the gateway endpoint, when enabled. */
+  /**
+   * List SSH token grant metadata (never the private key) and the deployment's
+   * direct SSH-over-WebSocket `sshAccess` endpoint details, when enabled. A
+   * legacy `gateway` endpoint may also be present on older deployments.
+   */
   async listSshTokens(signal?: AbortSignal): Promise<ListSshTokensResponse> {
     return this.client.request(ListSshTokensResponseSchema, {
       path: sandboxPath(this.sandboxId, '/ssh-tokens'),
@@ -709,7 +718,11 @@ export class Sandbox {
     })
   }
 
-  /** Revoke one SSH token. Existing SSH connections are not cut mid-stream; new ones fail immediately. */
+  /**
+   * Revoke one SSH token and remove its injected public key from the guest's
+   * `/root/.ssh/authorized_keys`. Existing SSH connections are not cut
+   * mid-stream; new ones fail immediately.
+   */
   async revokeSshToken(tokenId: string, signal?: AbortSignal): Promise<RevokeSshGrantResponse> {
     return this.client.request(RevokeSshGrantResponseSchema, {
       method: 'DELETE',
@@ -718,7 +731,7 @@ export class Sandbox {
     })
   }
 
-  /** Revoke every SSH token for this sandbox. */
+  /** Revoke every SSH token for this sandbox and remove their injected public keys from the guest's `authorized_keys`. */
   async revokeAllSshTokens(signal?: AbortSignal): Promise<RevokeAllSshGrantsResponse> {
     return this.client.request(RevokeAllSshGrantsResponseSchema, {
       method: 'DELETE',
@@ -728,9 +741,12 @@ export class Sandbox {
   }
 
   /**
-   * Authorize a customer-owned OpenSSH public key for gateway login to this
-   * sandbox. The SSH username for the grant is the sandbox id; the matching
-   * private key never leaves the caller's machine.
+   * Authorize a customer-owned OpenSSH public key for direct SSH over WebSocket
+   * to the guest's `sshd` through CubeProxy. The public key is injected into
+   * the guest's `/root/.ssh/authorized_keys`; connect as `root` to
+   * `8081-<sandboxId>.<domain>` on port 443 using the returned `proxyCommand`
+   * and `command` (which uses `ssh -i <your-private-key>`). The matching private
+   * key never leaves the caller's machine.
    */
   async createSshKey(options: {
     publicKey: string
@@ -751,7 +767,11 @@ export class Sandbox {
     })
   }
 
-  /** List authorized SSH public key metadata and the gateway endpoint, when enabled. */
+  /**
+   * List authorized SSH public key metadata and the deployment's direct
+   * SSH-over-WebSocket `sshAccess` endpoint details, when enabled. A legacy
+   * `gateway` endpoint may also be present on older deployments.
+   */
   async listSshKeys(signal?: AbortSignal): Promise<ListSshKeysResponse> {
     return this.client.request(ListSshKeysResponseSchema, {
       path: sandboxPath(this.sandboxId, '/ssh-keys'),
@@ -759,7 +779,7 @@ export class Sandbox {
     })
   }
 
-  /** Revoke one authorized SSH public key. */
+  /** Revoke one authorized SSH public key and remove it from the guest's `/root/.ssh/authorized_keys`. */
   async revokeSshKey(keyId: string, signal?: AbortSignal): Promise<RevokeSshGrantResponse> {
     return this.client.request(RevokeSshGrantResponseSchema, {
       method: 'DELETE',
@@ -768,7 +788,7 @@ export class Sandbox {
     })
   }
 
-  /** Revoke every authorized SSH public key for this sandbox. */
+  /** Revoke every authorized SSH public key for this sandbox and remove them from the guest's `authorized_keys`. */
   async revokeAllSshKeys(signal?: AbortSignal): Promise<RevokeAllSshGrantsResponse> {
     return this.client.request(RevokeAllSshGrantsResponseSchema, {
       method: 'DELETE',
@@ -819,6 +839,14 @@ export class Sandbox {
     })
     this.domain = info.domain
     return info
+  }
+
+  /**
+   * `GET /sandboxes/{id}/preview-urls`, the route that reports this sandbox's
+   * preview domain and exposure. Alias for `getPreviewInfo()`.
+   */
+  async getPreviewUrls(signal?: AbortSignal): Promise<PreviewUrlsResponse> {
+    return this.getPreviewInfo(signal)
   }
 
   /** Read Auto Managed AI Gateway vs BYOK status for a desktop sandbox. */

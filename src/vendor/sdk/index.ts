@@ -99,6 +99,7 @@ export type {
   ListSshTokensResponse,
   RevokeAllSshGrantsResponse,
   RevokeSshGrantResponse,
+  SshAccessEndpoint,
   SshKeySummary,
   SshTokenSummary,
   SandboxBrowserTokenScope,

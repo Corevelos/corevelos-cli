@@ -8,11 +8,15 @@ import {
   SandboxNetworkPolicySchema,
   SandboxStateSchema,
   StorageBackendSchema,
+  type SshAccessEndpoint,
   type SandboxDto,
 } from '../vendor/sdk/contract/index.js'
 import { z } from 'zod'
 import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants as osConstants, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import WebSocket from 'ws'
 const AiModelIdSchema = z.string().min(1).max(128)
 import { Sandbox, client, runtime } from '../runtime.js'
 /**
@@ -29,7 +33,7 @@ import { parseArgs } from 'node:util'
 
 import { Snapshots, getLimits } from '../vendor/sdk/index.js'
 
-import { CliError, printLine, type CommandSpec } from '../cli.js'
+import { CliError, printLine, type CliIo, type CommandSpec } from '../cli.js'
 
 function parseHardMaxLifetimeSeconds(
   metadata: Readonly<Record<string, string>> | undefined,
@@ -87,8 +91,348 @@ function sshTtlSeconds(value: string | undefined): number | undefined {
   return parsed
 }
 
-function sshTargetHost(host: string): string {
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+const SSH_WS_URL_ENV = 'COREVELOS_SSH_WS_URL'
+const SSH_TRAFFIC_TOKEN_ENV = 'COREVELOS_SSH_TRAFFIC_TOKEN'
+const WS_HIGH_WATER = 1_048_576
+const WS_LOW_WATER = 262_144
+const WS_PENDING_LIMIT = 4_194_304
+
+function cliEnv(): Record<string, string | undefined> {
+  return runtime.getStore()?.env ?? process.env
+}
+
+function sshErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** POSIX single-quote for the local shell that ssh uses to run ProxyCommand. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+function sshProxyCommand(id: string): string {
+  const entry = process.argv[1]
+  if (entry === undefined || entry.length === 0) {
+    throw new CliError('Could not determine the CLI entry point for the SSH ProxyCommand.')
+  }
+  return `${shellQuote(process.execPath)} ${shellQuote(resolve(entry))} sandbox ssh-proxy ${shellQuote(id)}`
+}
+
+interface SshWsTarget {
+  url: string
+  trafficAccessToken?: string
+}
+
+function envSshWsTarget(env: Record<string, string | undefined>): SshWsTarget | undefined {
+  const raw = env[SSH_WS_URL_ENV]?.trim()
+  if (raw === undefined || raw.length === 0) return undefined
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new CliError(`${SSH_WS_URL_ENV} must be a ws:// or wss:// URL.`)
+  }
+  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
+    throw new CliError(`${SSH_WS_URL_ENV} must be a ws:// or wss:// URL.`)
+  }
+  const token = env[SSH_TRAFFIC_TOKEN_ENV]?.trim()
+  return { url: raw, ...(token === undefined || token.length === 0 ? {} : { trafficAccessToken: token }) }
+}
+
+interface SshGrantLister {
+  listSshTokens(signal?: AbortSignal): Promise<{ sshAccess?: SshAccessEndpoint }>
+  listSshKeys(signal?: AbortSignal): Promise<{ sshAccess?: SshAccessEndpoint }>
+  getPreviewUrls(signal?: AbortSignal): Promise<{ domain: string; trafficAccessToken?: string }>
+}
+
+/**
+ * Resolve the direct SSH-over-WebSocket endpoint for a sandbox: the CubeProxy
+ * wildcard WSS URL at `wss://<wsPort>-<sandboxId>.<domain>` plus the traffic
+ * token a restricted sandbox requires as `e2b-traffic-access-token` on the
+ * WebSocket upgrade. `COREVELOS_SSH_WS_URL` overrides discovery for tests or
+ * custom routing (with optional `COREVELOS_SSH_TRAFFIC_TOKEN`).
+ */
+async function resolveSshWsTarget(
+  sandbox: SshGrantLister,
+  id: string,
+  env: Record<string, string | undefined>,
+  signal?: AbortSignal,
+): Promise<SshWsTarget> {
+  const override = envSshWsTarget(env)
+  if (override !== undefined) return override
+  const preview = await sandbox.getPreviewUrls(signal)
+  const tokens = await sandbox.listSshTokens(signal)
+  const access = tokens.sshAccess ?? (await sandbox.listSshKeys(signal)).sshAccess
+  if (access === undefined) {
+    throw new CliError(
+      `SSH access is not enabled on this deployment: the API did not advertise sshAccess. Enable SSH access in the control plane or set ${SSH_WS_URL_ENV}.`,
+    )
+  }
+  return {
+    url: `wss://${access.wsPort}-${id}.${preview.domain}`,
+    ...(preview.trafficAccessToken === undefined
+      ? {}
+      : { trafficAccessToken: preview.trafficAccessToken }),
+  }
+}
+
+function toBuffer(data: Buffer | ArrayBuffer | Buffer[]): Buffer {
+  if (Buffer.isBuffer(data)) return data
+  if (Array.isArray(data)) return Buffer.concat(data)
+  return Buffer.from(data)
+}
+
+/**
+ * Pipe local stdio to the sandbox sshd over the WebSocket (the ProxyCommand
+ * contract): stdin bytes become binary frames, binary frames become stdout
+ * bytes. Nothing except tunneled bytes is written to stdout; diagnostics go to
+ * stderr and surface as a non-zero exit or CliError.
+ */
+function tunnelSshOverWebSocket(
+  target: SshWsTarget,
+  io: CliIo,
+  signal?: AbortSignal,
+): Promise<number> {
+  return new Promise<number>((resolveTunnel, rejectTunnel) => {
+    let settled = false
+    let ws: WebSocket | undefined
+    let stdinPaused = false
+    let stdoutPaused = false
+    let forceCloseTimer: NodeJS.Timeout | undefined
+    const pending: Buffer[] = []
+    let pendingBytes = 0
+
+    function detach() {
+      signal?.removeEventListener('abort', onAbort)
+      process.stdin.off('data', onStdinData)
+      process.stdin.off('end', onStdinEnd)
+      process.stdin.off('close', onStdinEnd)
+      process.stdout.off('drain', onDrain)
+      if (forceCloseTimer !== undefined) {
+        clearTimeout(forceCloseTimer)
+        forceCloseTimer = undefined
+      }
+    }
+
+    function finish(code: number) {
+      if (settled) return
+      settled = true
+      detach()
+      resolveTunnel(code)
+    }
+
+    function fail(error: unknown) {
+      if (settled) return
+      settled = true
+      detach()
+      try {
+        ws?.terminate()
+      } catch {
+        /* already closed */
+      }
+      rejectTunnel(
+        error instanceof CliError ? error : new CliError(`SSH WebSocket proxy failed: ${sshErrorMessage(error)}`),
+      )
+    }
+
+    function onAbort() {
+      if (settled) return
+      try {
+        ws?.close(1000)
+      } catch {
+        /* already closed */
+      }
+      finish(0)
+    }
+
+    function onDrain() {
+      stdoutPaused = false
+      if (!settled && ws?.readyState === WebSocket.OPEN) ws.resume()
+    }
+
+    function sendFrame(chunk: Buffer) {
+      const socket = ws
+      if (socket === undefined || socket.readyState !== WebSocket.OPEN) return
+      socket.send(chunk, { binary: true }, (error) => {
+        if (error !== undefined && error !== null) {
+          fail(new CliError(`SSH WebSocket send failed: ${sshErrorMessage(error)}`))
+          return
+        }
+        if (stdinPaused && !settled && socket.bufferedAmount < WS_LOW_WATER) {
+          stdinPaused = false
+          process.stdin.resume()
+        }
+      })
+      if (!stdinPaused && socket.bufferedAmount > WS_HIGH_WATER) {
+        stdinPaused = true
+        process.stdin.pause()
+      }
+    }
+
+    function flushPending() {
+      const socket = ws
+      if (socket === undefined) return
+      while (pending.length > 0 && socket.readyState === WebSocket.OPEN) {
+        const chunk = pending.shift()!
+        pendingBytes -= chunk.length
+        sendFrame(chunk)
+      }
+      if (stdinPaused && pendingBytes < WS_LOW_WATER && socket.bufferedAmount < WS_LOW_WATER) {
+        stdinPaused = false
+        process.stdin.resume()
+      }
+    }
+
+    function onStdinData(chunk: Buffer) {
+      if (settled) return
+      const socket = ws
+      if (socket === undefined) return
+      if (socket.readyState !== WebSocket.OPEN) {
+        pending.push(chunk)
+        pendingBytes += chunk.length
+        if (pendingBytes > WS_PENDING_LIMIT) {
+          fail(new CliError('SSH WebSocket did not open before the initial input buffer filled.'))
+          return
+        }
+        if (!stdinPaused && pendingBytes > WS_HIGH_WATER) {
+          stdinPaused = true
+          process.stdin.pause()
+        }
+        return
+      }
+      sendFrame(chunk)
+    }
+
+    function onStdinEnd() {
+      if (settled) return
+      const socket = ws
+      if (socket === undefined) {
+        finish(0)
+        return
+      }
+      if (socket.readyState === WebSocket.OPEN) {
+        // The SSH client exited and closed its end of the pipe; close the
+        // WebSocket and wait briefly for the peer before forcing termination.
+        try {
+          socket.close(1000)
+        } catch {
+          finish(0)
+          return
+        }
+        forceCloseTimer = setTimeout(() => {
+          try {
+            socket.terminate()
+          } catch {
+            /* already closed */
+          }
+          finish(0)
+        }, 2_000)
+        return
+      }
+      if (socket.readyState === WebSocket.CONNECTING) {
+        try {
+          socket.terminate()
+        } catch {
+          /* already closed */
+        }
+      }
+      finish(0)
+    }
+
+    const headers: Record<string, string> =
+      target.trafficAccessToken === undefined
+        ? {}
+        : { 'e2b-traffic-access-token': target.trafficAccessToken }
+    try {
+      ws = new WebSocket(target.url, { perMessageDeflate: false, headers })
+    } catch (error) {
+      rejectTunnel(new CliError(`Could not open SSH WebSocket: ${sshErrorMessage(error)}`))
+      return
+    }
+
+    ws.on('open', () => {
+      if (!settled) flushPending()
+    })
+    ws.on('message', (data) => {
+      if (settled) return
+      const chunk = toBuffer(data)
+      if (chunk.length === 0) return
+      let ok = true
+      try {
+        ok = process.stdout.write(chunk)
+      } catch (error) {
+        fail(new CliError(`SSH proxy could not write to stdout: ${sshErrorMessage(error)}`))
+        return
+      }
+      if (!ok && !stdoutPaused && ws !== undefined) {
+        stdoutPaused = true
+        ws.pause()
+        process.stdout.once('drain', onDrain)
+      }
+    })
+    ws.on('error', (error) => {
+      fail(new CliError(`SSH WebSocket error: ${sshErrorMessage(error)}`))
+    })
+    ws.on('close', (code, reason) => {
+      if (settled) return
+      if (code === 1000 || code === 1005) {
+        finish(0)
+        return
+      }
+      const text = Buffer.isBuffer(reason) ? reason.toString('utf8') : String(reason ?? '')
+      io.err(
+        `corevelos sandbox ssh-proxy: SSH WebSocket closed (code ${code}${text.trim().length > 0 ? `: ${text.trim().slice(0, 200)}` : ''})\n`,
+      )
+      finish(1)
+    })
+    ws.on('unexpected-response', (request, response) => {
+      if (settled) {
+        response.resume()
+        return
+      }
+      const status = response.statusCode ?? 0
+      const statusMessage = response.statusMessage ?? ''
+      let body = ''
+      let reported = false
+      let responseTimer: NodeJS.Timeout | undefined
+      const report = () => {
+        if (reported) return
+        reported = true
+        if (responseTimer !== undefined) clearTimeout(responseTimer)
+        const detail = body.trim().slice(0, 400)
+        fail(
+          new CliError(
+            `SSH WebSocket upgrade failed: HTTP ${status}${statusMessage.length > 0 ? ` ${statusMessage}` : ''}${detail.length > 0 ? `: ${detail}` : ''}`,
+          ),
+        )
+      }
+      response.setEncoding('utf8')
+      response.on('data', (chunk: string) => {
+        if (body.length < 512) body += chunk
+      })
+      response.on('end', report)
+      response.on('close', report)
+      response.on('error', report)
+      request.on('error', () => {
+        /* the response body is what carries the failure */
+      })
+      responseTimer = setTimeout(() => {
+        response.destroy()
+        report()
+      }, 1_000)
+    })
+
+    process.stdin.on('data', onStdinData)
+    process.stdin.on('end', onStdinEnd)
+    process.stdin.on('close', onStdinEnd)
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        onAbort()
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+  })
 }
 
 /** Parse repeated KEY=value flags without ever printing the values. */
@@ -100,6 +444,34 @@ function parseEnvEntries(entries: readonly string[] | undefined): Record<string,
     envs[entry.slice(0, equals)] = entry.slice(equals + 1)
   }
   return envs
+}
+
+interface SshCreatedSummary {
+  record: { id: string; label: string | null; expiresAt: string | null }
+  host: string
+  port: number
+  username: string
+  proxyCommand: string
+  command: string
+}
+
+function printSshAccess(io: CliIo, id: string, access: SshAccessEndpoint): void {
+  io.err(
+    `sshAccess: wss://${access.wsPort}-${id}.${access.domain} (port ${access.publicPort}, username ${access.username})\n`,
+  )
+  io.err(`proxyCommand: ${access.proxyCommand}\n`)
+}
+
+function printSshGrant(io: CliIo, created: SshCreatedSummary): void {
+  printLine(
+    io,
+    `${created.record.id}  ${created.record.label ?? '-'}  expires=${created.record.expiresAt ?? 'never'}`,
+  )
+  printLine(io, `command: ${created.command}`)
+  printLine(io, `proxyCommand: ${created.proxyCommand}`)
+  printLine(io, `host: ${created.host}`)
+  printLine(io, `port: ${created.port}`)
+  printLine(io, `username: ${created.username}`)
 }
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
@@ -867,10 +1239,10 @@ const aiGatewaySetCmd = command(
 
 const sshTokenCreateCmd = command(
   'sandbox ssh-token-create',
-  'Mint a short-lived per-sandbox SSH token (plaintext is returned once).',
-  'corevelos sandbox ssh-token-create <id> [--label <label>] [--ttl-seconds <n>]',
+  'Mint a short-lived SSH token grant (one-time OpenSSH private key is printed only with --json).',
+  'corevelos sandbox ssh-token-create <id> [--label <label>] [--ttl-seconds <n>] [--json]',
   async (argv, io) => {
-    const { positionals, values } = args(argv, { label: 'string', 'ttl-seconds': 'string' })
+    const { positionals, values } = args(argv, { label: 'string', 'ttl-seconds': 'string', json: 'boolean' })
     const [id] = positional(positionals, 1, 'Expected <id>.')
     const label = sshLabel(textFlag(values, 'label'))
     const ttlSeconds = sshTtlSeconds(textFlag(values, 'ttl-seconds'))
@@ -879,14 +1251,21 @@ const sshTokenCreateCmd = command(
       ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
       signal: runtime.getStore()?.signal,
     })
-    json(io, created)
+    if (values.json === true) {
+      json(io, created)
+      return 0
+    }
+    printSshGrant(io, created)
+    io.err(
+      `privateKey: hidden by default; pass --json to print the one-time PEM. Prefer \`corevelos sandbox ssh ${id}\`, which mints, uses, and revokes a temporary key automatically.\n`,
+    )
     return 0
   },
 )
 
 const sshTokenListCmd = command(
   'sandbox ssh-token-list',
-  'List SSH token metadata for a sandbox (plaintext tokens are never returned).',
+  'List SSH token grant metadata for a sandbox (private keys are never returned).',
   'corevelos sandbox ssh-token-list <id> [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, { json: 'boolean' })
@@ -896,8 +1275,10 @@ const sshTokenListCmd = command(
       json(io, page)
       return 0
     }
-    if (page.gateway !== undefined) {
-      io.err(`gateway: ${page.gateway.host}:${page.gateway.port}\n`)
+    if (page.sshAccess !== undefined) {
+      printSshAccess(io, id!, page.sshAccess)
+    } else if (page.gateway !== undefined) {
+      io.err('note: this deployment advertises only the legacy raw-TCP SSH gateway; direct SSH over WebSocket (sshAccess) is not enabled.\n')
     }
     if (page.items.length === 0) {
       printLine(io, 'no SSH tokens')
@@ -916,7 +1297,7 @@ const sshTokenListCmd = command(
 
 const sshTokenRevokeCmd = command(
   'sandbox ssh-token-revoke',
-  'Revoke one SSH token so new SSH connections using it are rejected.',
+  'Revoke one SSH token grant and remove its key from the guest authorized_keys.',
   'corevelos sandbox ssh-token-revoke <id> <tokenId>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -928,7 +1309,7 @@ const sshTokenRevokeCmd = command(
 
 const sshTokenRevokeAllCmd = command(
   'sandbox ssh-token-revoke-all',
-  'Revoke every SSH token for a sandbox.',
+  'Revoke every SSH token grant for a sandbox.',
   'corevelos sandbox ssh-token-revoke-all <id>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -940,14 +1321,15 @@ const sshTokenRevokeAllCmd = command(
 
 const sshKeyAddCmd = command(
   'sandbox ssh-key-add',
-  'Authorize an OpenSSH public key for SSH access (SSH username = sandbox id).',
-  'corevelos sandbox ssh-key-add <id> (--public-key <line> | --public-key-file <path>) [--label <label>] [--ttl-seconds <n>]',
+  'Authorize an OpenSSH public key for SSH access (returns the ssh ProxyCommand to use with your private key).',
+  'corevelos sandbox ssh-key-add <id> (--public-key <line> | --public-key-file <path>) [--label <label>] [--ttl-seconds <n>] [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, {
       'public-key': 'string',
       'public-key-file': 'string',
       label: 'string',
       'ttl-seconds': 'string',
+      json: 'boolean',
     })
     const [id] = positional(positionals, 1, 'Expected <id>.')
     const inline = textFlag(values, 'public-key')
@@ -974,14 +1356,19 @@ const sshKeyAddCmd = command(
       ...(ttlSeconds === undefined ? {} : { ttlSeconds }),
       signal: runtime.getStore()?.signal,
     })
-    json(io, created)
+    if (values.json === true) {
+      json(io, created)
+      return 0
+    }
+    printSshGrant(io, created)
+    io.err('replace <your-private-key> in the command with the private key matching the authorized public key.\n')
     return 0
   },
 )
 
 const sshKeyListCmd = command(
   'sandbox ssh-key-list',
-  'List authorized SSH public keys for a sandbox.',
+  'List authorized SSH public keys for a sandbox and its SSH-over-WebSocket endpoint.',
   'corevelos sandbox ssh-key-list <id> [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, { json: 'boolean' })
@@ -991,8 +1378,10 @@ const sshKeyListCmd = command(
       json(io, page)
       return 0
     }
-    if (page.gateway !== undefined) {
-      io.err(`gateway: ${page.gateway.host}:${page.gateway.port}\n`)
+    if (page.sshAccess !== undefined) {
+      printSshAccess(io, id!, page.sshAccess)
+    } else if (page.gateway !== undefined) {
+      io.err('note: this deployment advertises only the legacy raw-TCP SSH gateway; direct SSH over WebSocket (sshAccess) is not enabled.\n')
     }
     if (page.items.length === 0) {
       printLine(io, 'no SSH public keys')
@@ -1011,7 +1400,7 @@ const sshKeyListCmd = command(
 
 const sshKeyRevokeCmd = command(
   'sandbox ssh-key-revoke',
-  'Revoke one authorized SSH public key.',
+  'Revoke one authorized SSH public key and remove it from the guest authorized_keys.',
   'corevelos sandbox ssh-key-revoke <id> <keyId>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -1035,7 +1424,7 @@ const sshKeyRevokeAllCmd = command(
 
 const sshCmd = command(
   'sandbox ssh',
-  'Connect with the system ssh client through the Corevelos gateway using a temporary token.',
+  'SSH into a sandbox over its WebSocket sshd endpoint using an ephemeral key (minted, used, and revoked automatically).',
   'corevelos sandbox ssh <id> [--label <label>] [--ttl-seconds <n>] [-- <command...>]',
   async (argv, io) => {
     const id = requireId(argv, 'sandbox ssh')
@@ -1058,32 +1447,90 @@ const sshCmd = command(
     const rawTtl = values['ttl-seconds']
     const label = sshLabel(typeof rawLabel === 'string' ? rawLabel : undefined)
     const ttlSeconds = sshTtlSeconds(typeof rawTtl === 'string' ? rawTtl : undefined)
+    const baseEnv = cliEnv()
     let tokenId: string | undefined
+    let keyDir: string | undefined
+    let keyFile: string | undefined
     try {
-      const created = await Sandbox.connect(id).createSshToken({
+      const sandbox = Sandbox.connect(id)
+      const created = await sandbox.createSshToken({
         label: label ?? 'corevelos-cli-ssh',
         ttlSeconds: ttlSeconds ?? 300,
         signal: runtime.getStore()?.signal,
       })
       tokenId = created.record.id
-      const host = sshTargetHost(created.host)
-      const sshArgs = ['-p', String(created.port), `${created.username}@${host}`, ...remoteCommand]
-      return await new Promise<number>((resolve, reject) => {
-        const child = spawn('ssh', sshArgs, { stdio: 'inherit' })
-        child.once('error', (error) => reject(new CliError(`Could not launch ssh: ${error.message}`)))
-        child.once('close', (code) => resolve(code ?? 1))
+      const target = await resolveSshWsTarget(sandbox, id, baseEnv, runtime.getStore()?.signal)
+      keyDir = await mkdtemp(join(tmpdir(), 'corevelos-ssh-'))
+      keyFile = join(keyDir, 'id_ed25519')
+      await writeFile(keyFile, created.privateKey, { mode: 0o600 })
+      await chmod(keyFile, 0o600)
+      const childEnv: NodeJS.ProcessEnv = { ...baseEnv, [SSH_WS_URL_ENV]: target.url }
+      if (target.trafficAccessToken === undefined) delete childEnv[SSH_TRAFFIC_TOKEN_ENV]
+      else childEnv[SSH_TRAFFIC_TOKEN_ENV] = target.trafficAccessToken
+      const sshArgs = [
+        '-i', keyFile,
+        '-o', 'IdentitiesOnly=yes',
+        '-o', 'StrictHostKeyChecking=no',
+        '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'LogLevel=ERROR',
+        '-o', `ProxyCommand=${sshProxyCommand(id)}`,
+        `${created.username}@${id}`,
+        ...remoteCommand,
+      ]
+      return await new Promise<number>((resolveChild, rejectChild) => {
+        const child = spawn('ssh', sshArgs, { stdio: 'inherit', env: childEnv })
+        child.once('error', (error) =>
+          rejectChild(new CliError(`Could not launch ssh: ${error.message}`)),
+        )
+        child.once('close', (code, signal) => {
+          if (code !== null) {
+            resolveChild(code)
+            return
+          }
+          const signalNumber = signal === null ? undefined : osConstants.signals[signal]
+          resolveChild(signalNumber === undefined ? 1 : 128 + signalNumber)
+        })
       })
     } finally {
+      if (keyFile !== undefined) {
+        try {
+          await rm(keyFile, { force: true })
+        } catch (error) {
+          io.err(`warning: could not remove temporary SSH key file: ${sshErrorMessage(error)}\n`)
+        }
+      }
+      if (keyDir !== undefined) {
+        try {
+          await rm(keyDir, { recursive: true, force: true })
+        } catch (error) {
+          io.err(`warning: could not remove temporary SSH key directory: ${sshErrorMessage(error)}\n`)
+        }
+      }
       if (tokenId !== undefined) {
         try {
-          await Sandbox.connect(id).revokeSshToken(tokenId)
+          // Cleanup must still run after the invocation's abort signal fired
+          // (for example Ctrl-C), so use a fresh, unaborted signal.
+          await Sandbox.connect(id, { signal: new AbortController().signal }).revokeSshToken(tokenId)
         } catch (error) {
-          io.err(
-            `warning: could not revoke temporary SSH token: ${error instanceof Error ? error.message : String(error)}\n`,
-          )
+          io.err(`warning: could not revoke temporary SSH token: ${sshErrorMessage(error)}\n`)
         }
       }
     }
+  },
+)
+
+const sshProxyCmd = command(
+  'sandbox ssh-proxy',
+  'Proxy the SSH stream to the sandbox sshd over a WebSocket (use as ssh ProxyCommand).',
+  'corevelos sandbox ssh-proxy <id>',
+  async (argv, io) => {
+    const { positionals } = args(argv, {})
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const env = cliEnv()
+    const signal = runtime.getStore()?.signal
+    const sandbox = Sandbox.connect(id!)
+    const target = await resolveSshWsTarget(sandbox, id!, env, signal)
+    return await tunnelSshOverWebSocket(target, io, signal)
   },
 )
 
@@ -1111,6 +1558,7 @@ export const sandboxCommands: readonly CommandSpec[] = [
   sshKeyRevokeCmd,
   sshKeyRevokeAllCmd,
   sshCmd,
+  sshProxyCmd,
   aiGatewayCmd,
   aiGatewaySetCmd,
   kill,

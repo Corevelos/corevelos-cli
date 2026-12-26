@@ -82,33 +82,73 @@ overview. With `--json`, stdout is only the result object (`sandboxId`, `kept`,
 `durationMs`, `stdout`, `stderr`); human mode streams raw command output and
 prints `sandbox: <id> (deleted|kept)` on stderr.
 
-## SSH access through the Corevelos gateway
+## SSH access over WebSocket
 
-Requires a deployment/API with the SSH gateway enabled and an SSH-ready template
-(for example `corevelos-ssh`); see the [SSH Access guide](https://github.com/Corevelos/Corevelos/blob/main/docs/ssh.md).
+Requires a deployment/API with direct SSH access enabled and an SSH-ready
+template (for example `corevelos-ssh`) that runs `sshd` on port `22` and a
+WebSocket-to-TCP bridge on port `8081`; see the
+[SSH Access guide](https://github.com/Corevelos/Corevelos/blob/main/docs/ssh.md).
+SSH connects directly to the guest `sshd` through CubeProxy at
+`wss://<wsPort>-<sandboxId>.<domain>` (port `443`, default `wsPort` `8081`).
+Restricted sandboxes require the `e2b-traffic-access-token` on the WebSocket
+upgrade; the CLI/session fetches it from `preview-urls`. The guest has no Linux
+password login: grants are injected into `/root/.ssh/authorized_keys` and
+removed on revoke. Legacy raw-TCP `gateway` responses are no longer used by
+`sandbox ssh`/`ssh-proxy`.
 
 ```sh
-# Mint a short-lived token (returned once; use the returned host/port or command)
-corevelos sandbox ssh-token-create <sandboxId> --label laptop --ttl-seconds 3600
-
-# Open a shell or run a remote command. A temporary token is minted and revoked
-# automatically when the local ssh child exits.
+# One-shot session: mints a short-lived ephemeral key grant, writes the
+# one-time private key to a mode-0600 temporary file, launches system ssh with
+# ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>', and revokes the grant
+# + deletes the key when ssh exits. The remote exit code is preserved; cleanup
+# failures only warn on stderr.
 corevelos sandbox ssh <sandboxId>
 corevelos sandbox ssh <sandboxId> -- uname -a
 
-# Or authorize your own public key (the SSH username is the sandbox id)
-corevelos sandbox ssh-key-add <sandboxId> --public-key-file ~/.ssh/id_ed25519.pub --label laptop
-ssh -i ~/.ssh/id_ed25519 -p 2222 '<sandboxId>'@ssh.example.com
+# Authorize your own public key (injected into the guest authorized_keys). The
+# returned command uses your matching private key and ProxyCommand:
+corevelos sandbox ssh-key-add <sandboxId> \
+  --public-key-file ~/.ssh/id_ed25519.pub --label laptop --ttl-seconds 86400
+ssh -i ~/.ssh/id_ed25519 \
+  -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>' \
+  root@<sandboxId>
 
-# Inspect/revoke tokens and keys
+# `ssh-proxy` is the ProxyCommand helper: it resolves the sandbox's WSS endpoint
+# and traffic token with your normal CLI session/API key and streams local stdio
+# as binary WebSocket frames. It also works for scp, sftp, and IDE Remote-SSH:
+scp -i ~/.ssh/id_ed25519 \
+  -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>' \
+  root@<sandboxId>:/tmp/file .
+
+# Mint a one-time key grant manually. Human output prints the command, proxy
+# command, host/port, and username; --json includes the one-time privateKey PEM
+# (shown once; store it mode 0600 — prefer `sandbox ssh` for one-shot use).
+corevelos sandbox ssh-token-create <sandboxId> --label laptop --ttl-seconds 3600
+corevelos sandbox ssh-token-create <sandboxId> --json
+
+# Inspect/revoke grants (JSON includes sshAccess endpoint details)
+corevelos sandbox ssh-token-list <sandboxId>
 corevelos sandbox ssh-token-list <sandboxId> --json
 corevelos sandbox ssh-token-revoke <sandboxId> <tokenId>
-corevelos sandbox ssh-key-list <sandboxId> --json
+corevelos sandbox ssh-token-revoke-all <sandboxId>
+corevelos sandbox ssh-key-list <sandboxId>
 corevelos sandbox ssh-key-revoke <sandboxId> <keyId>
+corevelos sandbox ssh-key-revoke-all <sandboxId>
 ```
 
-`ssh-token-revoke-all` and `ssh-key-revoke-all` revoke every grant of that type.
-See `corevelos sandbox ssh --help` and the token/key commands for all flags.
+`sandbox ssh-proxy <sandboxId>` reads the preview domain and traffic token from
+`GET /preview-urls`, reads `sshAccess` (`wsPort`, `username`, `proxyCommand`)
+from `GET /ssh-tokens` / `GET /ssh-keys`, builds
+`wss://<wsPort>-<sandboxId>.<domain>`, and sends `e2b-traffic-access-token` on
+the upgrade when the sandbox is restricted. `COREVELOS_SSH_WS_URL` (a complete
+`ws://` or `wss://` URL) and `COREVELOS_SSH_TRAFFIC_TOKEN` override discovery
+for tests or custom routing. Guest SSH host keys are per-boot; `sandbox ssh`
+uses `StrictHostKeyChecking=no` + `UserKnownHostsFile=/dev/null`, while your own
+`ssh -i ... -o ProxyCommand=...` invocations should manage `known_hosts` (or
+use `StrictHostKeyChecking=accept-new`).
+
+See `corevelos sandbox ssh --help`, `corevelos sandbox ssh-proxy --help`, and
+the token/key commands for all flags.
 
 ## Agent Skills
 

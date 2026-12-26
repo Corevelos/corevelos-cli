@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 (2026-12-26)
+
+- Replaced the raw-TCP shared SSH gateway flow with direct SSH over WebSocket to the guest `sshd` through CubeProxy (`wss://<wsPort>-<sandboxId>.<domain>`, default `8081`/`443`). `sandbox ssh` now mints a short-lived token grant, writes the one-time OpenSSH `privateKey` to a mode-`0600` temporary file, launches system `ssh` with `-i <key> -o ProxyCommand='corevelos sandbox ssh-proxy <sandboxId>'`, and revokes the grant / deletes the key when `ssh` exits (remote exit code preserved; cleanup failures warn on stderr only).
+- Added visible `sandbox ssh-proxy <sandboxId>`: resolves the WSS endpoint and restricted-sandbox traffic token (`preview-urls` + `sshAccess` from the token/key list endpoints, overridable with `COREVELOS_SSH_WS_URL` / `COREVELOS_SSH_TRAFFIC_TOKEN`), opens the WebSocket with `e2b-traffic-access-token`, and streams stdio as binary frames (`ws` bundled). The CLI catalog is now 173 executable commands (up from 172).
+- `sandbox ssh-token-create` human output now prints the command, proxy command, host/port, and username and hides the one-time private key (pass `--json` for the full response including `privateKey`); `sandbox ssh-key-add` human output prints the returned `command` and `proxyCommand`. `ssh-token-list` / `ssh-key-list` human output shows the `sshAccess` WSS endpoint and proxy command. Legacy `gateway` responses remain parsed but are not used by SSH commands.
+- Synced vendored TypeScript SDK (`1.8.0`: one-time `privateKey`/`proxyCommand`/`command` SSH responses, `sshAccess` list endpoint, `getPreviewUrls()` alias) and vendored MCP server (`1.8.0`, 65 tools unchanged; SSH tool descriptions and outputs updated for ephemeral keys, ProxyCommand, and `sshAccess`).
+- Bumped default `X-Corevelos-Client` / `User-Agent` headers to `corevelos-cli/1.8.0`, vendored SDK `corevelos-sdk-ts/1.8.0`, and MCP bridge `corevelos-mcp/1.8.0`.
+
 ## 1.7.0 (2026-12-26)
 
 - Added Cloud CI runner commands: `ci overview`, `ci jobs`, `ci job`, `ci logs`, `ci connect`, `ci installations`, `ci disconnect`, `ci public`, and `ci doctor` diagnostics (six checks across GitHub App configuration, installations, runner template, enabled sizes, management access, and recent refusals; exit 1 only when an error check is present). The CLI catalog is now 172 executable commands (up from 162).
