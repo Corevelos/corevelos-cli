@@ -1049,7 +1049,7 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
         params: { name: 'list_ssh_keys', arguments: { sandboxId: 'sbx_ssh' } },
       },
     ])
-    assert.equal(session.init.result.serverInfo.version, '1.8.0')
+    assert.equal(session.init.result.serverInfo.version, '1.9.0')
     const tools = session.results[0].result.tools
     assert.equal(tools.length, 66)
     const names = new Set(tools.map((tool) => tool.name))

@@ -123,7 +123,7 @@ async function mcpSession(env, argv, calls) {
       capabilities: {},
       clientInfo: { name: 'cli-resize-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.8.0')
+    assert.equal(init.result.serverInfo.version, '1.9.0')
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
     const results = []
     for (const call of calls) results.push(await rpc(call.method, call.params ?? {}))

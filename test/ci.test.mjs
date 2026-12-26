@@ -474,8 +474,8 @@ test('built CLI exercises cloud CI commands, headers and session-only writes', a
 
   const supportCalls = seenHeaders.filter((entry) => entry.path.startsWith('/api/v1/ci'))
   assert.ok(supportCalls.length > 0)
-  assert.ok(supportCalls.every((entry) => entry.client === 'corevelos-cli/1.8.0'))
-  assert.ok(supportCalls.every((entry) => entry.userAgent === 'corevelos-cli/1.8.0'))
+  assert.ok(supportCalls.every((entry) => entry.client === 'corevelos-cli/1.9.0'))
+  assert.ok(supportCalls.every((entry) => entry.userAgent === 'corevelos-cli/1.9.0'))
 })
 
 test('ci doctor reports healthy, warning, refusal and error states with correct exit codes', async () => {
@@ -658,7 +658,7 @@ test('corevelos run executes in a disposable sandbox, propagates exit codes, and
 
   const runClients = seenHeaders.filter((entry) => entry.path.startsWith('/api/v1/sandboxes'))
   assert.ok(runClients.length > 0)
-  assert.ok(runClients.every((entry) => entry.client === 'corevelos-cli/1.8.0'))
+  assert.ok(runClients.every((entry) => entry.client === 'corevelos-cli/1.9.0'))
 })
 
 test('corevelos run --push uploads a git archive, extracts it, and runs in the workdir', async () => {
@@ -775,7 +775,7 @@ async function mcpSession(argv, calls) {
       capabilities: {},
       clientInfo: { name: 'cli-ci-mcp-test', version: '1' },
     })
-    assert.equal(init.result.serverInfo.version, '1.8.0')
+    assert.equal(init.result.serverInfo.version, '1.9.0')
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
     const results = []
     for (const call of calls) results.push(await rpc(call.method, call.params ?? {}))
@@ -823,8 +823,8 @@ test('vendored MCP server exposes the 8 CI tools and proxies CI requests', async
 
   const mcpHeaders = seenHeaders.filter((entry) => entry.path.startsWith('/api/v1/ci'))
   assert.ok(mcpHeaders.length > 0)
-  assert.ok(mcpHeaders.every((entry) => entry.client === 'corevelos-mcp/1.8.0'))
-  assert.ok(mcpHeaders.every((entry) => entry.userAgent === 'corevelos-mcp/1.8.0'))
+  assert.ok(mcpHeaders.every((entry) => entry.client === 'corevelos-mcp/1.9.0'))
+  assert.ok(mcpHeaders.every((entry) => entry.userAgent === 'corevelos-mcp/1.9.0'))
   assert.ok(mcpHeaders.every((entry) => entry.token === API_KEY))
 
   // --group ci --read-only exposes only the five read-only CI tools.
