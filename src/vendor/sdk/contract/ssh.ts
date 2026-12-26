@@ -79,6 +79,10 @@ export const CreateSshTokenResponseSchema = z.object({
   host: z.string().describe('WebSocket SSH host: `8081-<sandboxId>.<domain>`.'),
   port: z.number().int().min(1).max(65_535).describe('WebSocket SSH port (443).'),
   username: z.string().describe('Guest SSH username (`root`).'),
+  hostKey: z
+    .string()
+    .optional()
+    .describe('Per-sandbox SSH host public key (`ssh-ed25519 ...`) to pin in known_hosts.'),
   proxyCommand: z
     .string()
     .describe('SSH ProxyCommand helper invocation for direct SSH over WebSocket (for example `corevelos sandbox ssh-proxy <sandboxId>`).'),
@@ -90,6 +94,10 @@ export const CreateSshKeyResponseSchema = z.object({
   host: z.string().describe('WebSocket SSH host: `8081-<sandboxId>.<domain>`.'),
   port: z.number().int().min(1).max(65_535).describe('WebSocket SSH port (443).'),
   username: z.string().describe('Guest SSH username (`root`).'),
+  hostKey: z
+    .string()
+    .optional()
+    .describe('Per-sandbox SSH host public key (`ssh-ed25519 ...`) to pin in known_hosts.'),
   proxyCommand: z
     .string()
     .describe('SSH ProxyCommand helper invocation for direct SSH over WebSocket (for example `corevelos sandbox ssh-proxy <sandboxId>`).'),

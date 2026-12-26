@@ -492,6 +492,7 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
       jsonResponse(response, 201, {
         ...TOKEN_CREATED,
         record: tokenRecord({ id: 'sshtok_cli_ssh', label: 'cli' }),
+        hostKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestHostKeyMaterial00000000000000000000',
       })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/preview-urls' && request.method === 'GET') {
       jsonResponse(response, 200, {
@@ -549,9 +550,9 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
       '-o',
       'IdentitiesOnly=yes',
       '-o',
-      'StrictHostKeyChecking=accept-new',
+      'StrictHostKeyChecking=yes',
       '-o',
-      `UserKnownHostsFile=${join(workRoot, 'config', 'known_hosts')}`,
+      `UserKnownHostsFile=${join(dirname(keyFile), 'known_hosts')}`,
       '-o',
       'LogLevel=ERROR',
       '-o',
@@ -563,7 +564,6 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
 
     assert.equal(existsSync(keyFile), false)
     assert.equal(existsSync(dirname(keyFile)), false)
-    assert.equal(existsSync(join(workRoot, 'config', 'known_hosts')), true)
     assert.deepEqual(await readdir(tmpRoot), [])
 
     assert.deepEqual(

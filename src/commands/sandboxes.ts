@@ -1509,13 +1509,33 @@ const sshCmd = command(
       keyFile = join(keyDir, 'id_ed25519')
       await writeFile(keyFile, created.privateKey, { mode: 0o600 })
       await chmod(keyFile, 0o600)
-      const knownHostsFile = join(stateDir, 'known_hosts')
-      try {
-        await mkdir(stateDir, { recursive: true, mode: 0o700 })
-        await appendFile(knownHostsFile, '', { mode: 0o600 })
-        await chmod(knownHostsFile, 0o600)
-      } catch (error) {
-        throw new CliError(`Could not prepare SSH known_hosts: ${sshErrorMessage(error)}`)
+      const hostKey =
+        typeof created.hostKey === 'string' &&
+        /^(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+) [A-Za-z0-9+/=]+$/.test(created.hostKey)
+          ? created.hostKey
+          : undefined
+      let knownHostsFile = join(stateDir, 'known_hosts')
+      let strictHostKey = false
+      if (hostKey !== undefined) {
+        // The API returned the sandbox's rotated host key; pin it for this
+        // connection and require an exact match (no TOFU, no silent change).
+        knownHostsFile = join(keyDir, 'known_hosts')
+        try {
+          await writeFile(knownHostsFile, `${id} ${hostKey}\n`, { mode: 0o600 })
+          await chmod(knownHostsFile, 0o600)
+        } catch (error) {
+          throw new CliError(`Could not prepare SSH known_hosts: ${sshErrorMessage(error)}`)
+        }
+        strictHostKey = true
+      } else {
+        // Older API without hostKey: first-contact pinning in a persistent file.
+        try {
+          await mkdir(stateDir, { recursive: true, mode: 0o700 })
+          await appendFile(knownHostsFile, '', { mode: 0o600 })
+          await chmod(knownHostsFile, 0o600)
+        } catch (error) {
+          throw new CliError(`Could not prepare SSH known_hosts: ${sshErrorMessage(error)}`)
+        }
       }
       const childEnv: NodeJS.ProcessEnv = { ...baseEnv, [SSH_WS_URL_ENV]: target.url }
       if (target.trafficAccessToken === undefined) delete childEnv[SSH_TRAFFIC_TOKEN_ENV]
@@ -1523,7 +1543,7 @@ const sshCmd = command(
       const sshArgs = [
         '-i', keyFile,
         '-o', 'IdentitiesOnly=yes',
-        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', `StrictHostKeyChecking=${strictHostKey ? 'yes' : 'accept-new'}`,
         '-o', `UserKnownHostsFile=${knownHostsFile}`,
         '-o', 'LogLevel=ERROR',
         '-o', `ProxyCommand=${sshProxyCommand(id)}`,
