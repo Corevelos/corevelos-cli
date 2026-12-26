@@ -121,6 +121,8 @@ export type {
   SandboxNetworkState,
   CreateSnapshotResponse,
   RollbackResponse,
+  ResizeSandboxBody,
+  ResizeSandboxResponse,
   SnapshotListItem,
   ListSnapshotsResponse,
   TemplateSummary,

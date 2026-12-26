@@ -523,6 +523,7 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
       PATH: `${binDir}:${process.env.PATH}`,
       TMPDIR: tmpRoot,
       CAPTURE_FILE: captureFile,
+      COREVELOS_CONFIG_DIR: join(workRoot, 'config'),
     })
     const result = await runCli(
       ['sandbox', 'ssh', 'sbx_ssh', '--label', 'cli', '--ttl-seconds', '300', '--', 'echo', 'hi'],
@@ -548,9 +549,9 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
       '-o',
       'IdentitiesOnly=yes',
       '-o',
-      'StrictHostKeyChecking=no',
+      'StrictHostKeyChecking=accept-new',
       '-o',
-      'UserKnownHostsFile=/dev/null',
+      `UserKnownHostsFile=${join(workRoot, 'config', 'known_hosts')}`,
       '-o',
       'LogLevel=ERROR',
       '-o',
@@ -562,6 +563,7 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
 
     assert.equal(existsSync(keyFile), false)
     assert.equal(existsSync(dirname(keyFile)), false)
+    assert.equal(existsSync(join(workRoot, 'config', 'known_hosts')), true)
     assert.deepEqual(await readdir(tmpRoot), [])
 
     assert.deepEqual(
@@ -616,6 +618,7 @@ test('sandbox ssh warns on revocation failure but preserves the remote exit code
       PATH: `${binDir}:${process.env.PATH}`,
       TMPDIR: tmpRoot,
       CAPTURE_FILE: captureFile,
+      COREVELOS_CONFIG_DIR: join(workRoot, 'config'),
     })
     const result = await runCli(['sandbox', 'ssh', 'sbx_ssh'], env)
     assert.equal(result.code, 7)
@@ -665,7 +668,11 @@ test('sandbox ssh still revokes and cleans up when the local ssh binary is missi
   await mkdir(emptyBin)
   await mkdir(tmpRoot)
   try {
-    const env = fixtureEnv(fixture.port, { PATH: emptyBin, TMPDIR: tmpRoot })
+    const env = fixtureEnv(fixture.port, {
+      PATH: emptyBin,
+      TMPDIR: tmpRoot,
+      COREVELOS_CONFIG_DIR: join(workRoot, 'config'),
+    })
     const result = await runCli(['sandbox', 'ssh', 'sbx_ssh'], env)
     assert.equal(result.code, 1)
     assert.equal(result.stdout, '')
@@ -714,6 +721,7 @@ test('sandbox ssh honors COREVELOS_SSH_WS_URL/TRAFFIC_TOKEN override and skips p
       PATH: `${binDir}:${process.env.PATH}`,
       TMPDIR: tmpRoot,
       CAPTURE_FILE: captureFile,
+      COREVELOS_CONFIG_DIR: join(workRoot, 'config'),
       COREVELOS_SSH_WS_URL: 'ws://127.0.0.1:9/custom',
       COREVELOS_SSH_TRAFFIC_TOKEN: 'override-token',
     })
@@ -768,6 +776,7 @@ test('sandbox ssh does not forward a stale traffic token for public sandboxes', 
       PATH: `${binDir}:${process.env.PATH}`,
       TMPDIR: tmpRoot,
       CAPTURE_FILE: captureFile,
+      COREVELOS_CONFIG_DIR: join(workRoot, 'config'),
       COREVELOS_SSH_TRAFFIC_TOKEN: 'stale-token',
     })
     const result = await runCli(['sandbox', 'ssh', 'sbx_ssh'], env)
@@ -1042,7 +1051,7 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
     ])
     assert.equal(session.init.result.serverInfo.version, '1.8.0')
     const tools = session.results[0].result.tools
-    assert.equal(tools.length, 65)
+    assert.equal(tools.length, 66)
     const names = new Set(tools.map((tool) => tool.name))
     for (const name of SSH_TOOL_NAMES) assert.ok(names.has(name), `missing MCP tool ${name}`)
 

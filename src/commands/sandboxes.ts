@@ -13,8 +13,8 @@ import {
 } from '../vendor/sdk/contract/index.js'
 import { z } from 'zod'
 import { spawn } from 'node:child_process'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { constants as osConstants, tmpdir } from 'node:os'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants as osConstants, homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import WebSocket from 'ws'
 const AiModelIdSchema = z.string().min(1).max(128)
@@ -777,6 +777,47 @@ const resume: CommandSpec = {
   },
 }
 
+const resize: CommandSpec = {
+  path: 'sandbox resize',
+  summary: 'Scale up a running sandbox CPU and/or memory in place.',
+  usage: 'corevelos sandbox resize <id> [--cpu <millicores>] [--memory <MiB>] [--json]',
+  needsCredential: true,
+  async run(argv, io) {
+    const { positionals, values } = args(argv, {
+      cpu: 'string',
+      memory: 'string',
+      json: 'boolean',
+    })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const rawCpu = textFlag(values, 'cpu')
+    const rawMemory = textFlag(values, 'memory')
+    if (rawCpu === undefined && rawMemory === undefined) {
+      throw new CliError('sandbox resize requires at least one of --cpu <millicores> or --memory <MiB>.')
+    }
+    const cpu = rawCpu === undefined ? undefined : Number(rawCpu)
+    if (cpu !== undefined && (!Number.isInteger(cpu) || cpu < 1000 || cpu > 64000 || cpu % 1000 !== 0)) {
+      throw new CliError('--cpu must be a whole vCPU multiple in millicores between 1000 and 64000 (e.g. 2000, 4000).')
+    }
+    const memory = rawMemory === undefined ? undefined : Number(rawMemory)
+    if (memory !== undefined && (!Number.isInteger(memory) || memory < 128 || memory > 262144 || memory % 128 !== 0)) {
+      throw new CliError('--memory must be a 128 MiB multiple between 128 and 262144 (e.g. 2048, 4096).')
+    }
+    const resized = await Sandbox.connect(id!).resize(
+      {
+        ...(cpu === undefined ? {} : { cpu }),
+        ...(memory === undefined ? {} : { memory }),
+      },
+      runtime.getStore()?.signal,
+    )
+    if (values.json === true) {
+      json(io, resized)
+      return 0
+    }
+    printLine(io, `Resized ${resized.sandboxId} to ${resized.cpuCount} vCPU, ${resized.memoryMB} MiB.`)
+    return 0
+  },
+}
+
 const kill: CommandSpec = {
   path: 'sandbox kill',
   summary: 'Delete one sandbox by ID, or bulk-kill all sandboxes matching --metadata K=V.',
@@ -1448,6 +1489,10 @@ const sshCmd = command(
     const label = sshLabel(typeof rawLabel === 'string' ? rawLabel : undefined)
     const ttlSeconds = sshTtlSeconds(typeof rawTtl === 'string' ? rawTtl : undefined)
     const baseEnv = cliEnv()
+    const stateDir =
+      runtime.getStore()?.configDir ??
+      baseEnv.COREVELOS_CONFIG_DIR ??
+      join(baseEnv.XDG_CONFIG_HOME ?? join(baseEnv.HOME ?? homedir(), '.config'), 'corevelos')
     let tokenId: string | undefined
     let keyDir: string | undefined
     let keyFile: string | undefined
@@ -1464,14 +1509,22 @@ const sshCmd = command(
       keyFile = join(keyDir, 'id_ed25519')
       await writeFile(keyFile, created.privateKey, { mode: 0o600 })
       await chmod(keyFile, 0o600)
+      const knownHostsFile = join(stateDir, 'known_hosts')
+      try {
+        await mkdir(stateDir, { recursive: true, mode: 0o700 })
+        await appendFile(knownHostsFile, '', { mode: 0o600 })
+        await chmod(knownHostsFile, 0o600)
+      } catch (error) {
+        throw new CliError(`Could not prepare SSH known_hosts: ${sshErrorMessage(error)}`)
+      }
       const childEnv: NodeJS.ProcessEnv = { ...baseEnv, [SSH_WS_URL_ENV]: target.url }
       if (target.trafficAccessToken === undefined) delete childEnv[SSH_TRAFFIC_TOKEN_ENV]
       else childEnv[SSH_TRAFFIC_TOKEN_ENV] = target.trafficAccessToken
       const sshArgs = [
         '-i', keyFile,
         '-o', 'IdentitiesOnly=yes',
-        '-o', 'StrictHostKeyChecking=no',
-        '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'StrictHostKeyChecking=accept-new',
+        '-o', `UserKnownHostsFile=${knownHostsFile}`,
         '-o', 'LogLevel=ERROR',
         '-o', `ProxyCommand=${sshProxyCommand(id)}`,
         `${created.username}@${id}`,
@@ -1542,6 +1595,7 @@ export const sandboxCommands: readonly CommandSpec[] = [
   get,
   pause,
   resume,
+  resize,
   timeoutCmd,
   refreshCmd,
   attachVolumeCmd,
