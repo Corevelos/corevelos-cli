@@ -21,9 +21,6 @@ corevelos sandbox list --metadata run_id=eval-42 --limit 200 --format json
 corevelos sandbox kill --metadata run_id=eval-42 --dry-run --format json
 corevelos sandbox kill --metadata run_id=eval-42 --format json
 
-# Scale up a running sandbox CPU and/or memory (JSON: sandboxId, cpuCount, memoryMB)
-corevelos sandbox resize <sandboxId> --cpu 4000 --memory 2304 --json
-
 # Provision and query a Managed PostgreSQL 17 database (passwords redacted by default)
 corevelos database create app-prod --cpu-milli 1000 --memory-mib 2048 --storage-mib 5120
 corevelos database query <databaseId> "SELECT 1 AS ok" --read-only
@@ -167,7 +164,7 @@ corevelos skills install --agent claude --agent cursor --agent opencode --dry-ru
 
 `corevelos mcp start` also serves all 11 bundled skills directly over MCP using `SEP-2640` (`io.modelcontextprotocol/skills`: `skills/list`, `skills/get`, `skill://` resources) plus `list_skills` / `get_skill` fallback tools. Alternatively, install directly via `npx skills add Corevelos/skills`.
 
-The bundled MCP bridge (66 tools) also exposes the Cloud CI group (`--group ci`,
+The bundled MCP bridge (65 tools) also exposes the Cloud CI group (`--group ci`,
 `--read-only` supported): `ci_get_overview`, `ci_list_jobs`, `ci_get_job`,
 `ci_get_job_logs`, `ci_get_public_repos`, `ci_set_public_repos`,
 `ci_connect_github`, and `ci_disconnect_github`.
