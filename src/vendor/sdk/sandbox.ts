@@ -82,6 +82,8 @@ import {
   ListSshTokensResponseSchema,
   PauseResponseSchema,
   PreviewUrlsResponseSchema,
+  ResizeSandboxBodySchema,
+  ResizeSandboxResponseSchema,
   RevokeAllSshGrantsResponseSchema,
   RevokeSshGrantResponseSchema,
   ResumeResponseSchema,
@@ -105,6 +107,7 @@ import {
   type ListSandboxesResponse,
   type PauseResponse,
   type PreviewUrlsResponse,
+  type ResizeSandboxResponse,
   type ResumeResponse,
   type RollbackResponse,
   type RunCodeResponse as RunCodeResult,
@@ -392,6 +395,28 @@ export class Sandbox {
       path: sandboxPath(this.sandboxId, '/resume'),
       body,
       signal: options.signal,
+    })
+  }
+
+  /**
+   * Scale up CPU and/or memory in place. Omitted dimensions keep their current
+   * allocation. The runtime enforces scale-up-only, template ceilings and node
+   * capacity; paused, busy or incapable sandboxes answer 409 and runtimes
+   * without live resize answer 503.
+   */
+  async resize(
+    options: { cpu?: number; memory?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<ResizeSandboxResponse> {
+    const body = ResizeSandboxBodySchema.parse({
+      ...(options.cpu === undefined ? {} : { cpu: options.cpu }),
+      ...(options.memory === undefined ? {} : { memory: options.memory }),
+    })
+    return this.client.request(ResizeSandboxResponseSchema, {
+      method: 'POST',
+      path: sandboxPath(this.sandboxId, '/resize'),
+      body,
+      signal,
     })
   }
 

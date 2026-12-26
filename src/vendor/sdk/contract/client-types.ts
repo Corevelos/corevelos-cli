@@ -8,9 +8,9 @@ import { SandboxNetworkPolicySchema, SandboxNetworkStateSchema } from './network
 import { BillingAccountSchema, BillingEstimateSchema, InvoiceSchema, ListIntervalsResponseSchema, ListInvoicesResponseSchema, RateCardSchema, UsageIntervalSchema, UsageBreakdownSchema, RunCostSummarySchema, UsageSummarySchema } from './billing.js';
 import { DeleteVolumeResponseSchema, ListVolumesResponseSchema, VolumeDetailSchema, VolumeMountInputSchema, VolumeSchema } from './volumes.js';
 import { ProcessInfoSchema, ProcessOutputResponseSchema } from './processes.js';
-import { BulkKillSandboxesBodySchema, createRequestSchemas, ListSandboxGroupsQuerySchema, ListSnapshotsQuerySchema, SandboxBrowserTokenScopeSchema } from './requests.js';
+import { BulkKillSandboxesBodySchema, createRequestSchemas, ListSandboxGroupsQuerySchema, ListSnapshotsQuerySchema, ResizeSandboxBodySchema, SandboxBrowserTokenScopeSchema } from './requests.js';
 import { CreateTemplateBodySchema, DeleteSnapshotResponseSchema, DeleteTemplateResponseSchema, ListTemplatesQuerySchema, ListTemplatesResponseSchema, RebuildTemplateBodySchema, SetTemplateAliasBodySchema, TemplateBuildJobSchema, TemplateBuildLogsSchema, TemplateBuildStatusSchema, TemplateDetailSchema, TemplateSummarySchema } from './templates.js';
-import { BulkKillSandboxesResponseSchema, CreatePreviewTokenResponseSchema, CreateSandboxTokenResponseSchema, CreateSnapshotResponseSchema, FileWatchEventSchema, ForkSandboxResponseSchema, ExecutionResultSchema, HealthResponseSchema, ListSandboxGroupsResponseSchema, ListSandboxesResponseSchema, ListSnapshotsResponseSchema, PauseResponseSchema, PreviewUrlsResponseSchema, ResumeResponseSchema, RollbackResponseSchema, RunCodeResponseSchema, RunCommandResponseSchema, SandboxDetailSchema, SandboxGroupSummarySchema, SandboxQuotaSummaryResponseSchema, SandboxRefreshResponseSchema, SandboxSchema, SnapshotListItemSchema } from './responses.js';
+import { BulkKillSandboxesResponseSchema, CreatePreviewTokenResponseSchema, CreateSandboxTokenResponseSchema, CreateSnapshotResponseSchema, FileWatchEventSchema, ForkSandboxResponseSchema, ExecutionResultSchema, HealthResponseSchema, ListSandboxGroupsResponseSchema, ListSandboxesResponseSchema, ListSnapshotsResponseSchema, PauseResponseSchema, PreviewUrlsResponseSchema, ResumeResponseSchema, ResizeSandboxResponseSchema, RollbackResponseSchema, RunCodeResponseSchema, RunCommandResponseSchema, SandboxDetailSchema, SandboxGroupSummarySchema, SandboxQuotaSummaryResponseSchema, SandboxRefreshResponseSchema, SandboxSchema, SnapshotListItemSchema } from './responses.js';
 export const defaultRequestSchemas = createRequestSchemas(DEFAULT_LIMITS);
 export type CreateSandboxBody = z.infer<typeof defaultRequestSchemas.CreateSandboxBodySchema>;
 export type ForkSandboxBodyInput = z.input<typeof defaultRequestSchemas.ForkSandboxBodySchema>;
@@ -33,6 +33,8 @@ export type CreateSnapshotResponse = z.infer<typeof CreateSnapshotResponseSchema
 export type RollbackResponse = z.infer<typeof RollbackResponseSchema>;
 export type PauseResponse = z.infer<typeof PauseResponseSchema>;
 export type ResumeResponse = z.infer<typeof ResumeResponseSchema>;
+export type ResizeSandboxBody = z.infer<typeof ResizeSandboxBodySchema>;
+export type ResizeSandboxResponse = z.infer<typeof ResizeSandboxResponseSchema>;
 export type SandboxRefreshResponse = z.infer<typeof SandboxRefreshResponseSchema>;
 export type ForkSandboxResponse = z.infer<typeof ForkSandboxResponseSchema>;
 export type SnapshotListItem = z.infer<typeof SnapshotListItemSchema>;

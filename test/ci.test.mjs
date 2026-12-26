@@ -789,7 +789,7 @@ async function mcpSession(argv, calls) {
 test('vendored MCP server exposes the 8 CI tools and proxies CI requests', async () => {
   const list = await mcpSession([], [{ method: 'tools/list' }])
   const tools = list.results[0].result.tools
-  assert.equal(tools.length, 65)
+  assert.equal(tools.length, 66)
   const names = new Set(tools.map((tool) => tool.name))
   for (const name of [
     'ci_get_overview',
