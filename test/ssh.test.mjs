@@ -1101,7 +1101,7 @@ test('bundled MCP bridge exposes SSH tools, ssh_audit, and direct-WSS fields', a
         params: { name: 'ssh_audit', arguments: { sandboxId: 'sbx_ssh' } },
       },
     ])
-    assert.equal(session.init.result.serverInfo.version, '1.9.1')
+    assert.equal(session.init.result.serverInfo.version, '1.10.0')
     const tools = session.results[0].result.tools
     assert.equal(tools.length, 67)
     const names = new Set(tools.map((tool) => tool.name))

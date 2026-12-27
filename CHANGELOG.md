@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0 (2026-12-27)
+
+- Added `corevelos sandbox ssh-audit <id> [--json]` for the SSH session/login audit snapshot (username, active guest sessions, accepted/failed login counts, recent auth events, log availability, alert threshold/triggered, checkedAt); CLI catalog is now 175 commands.
+- Aligned with direct-SSH-over-WebSocket only: removed legacy shared-gateway fallback notes and vendored `gateway` response fields; updated SSH help/README for API-provided username (`root` OSS / non-root `corevelos` managed cloud), account `.ssh/authorized_keys`, optional per-sandbox `hostKey` pinning, session-terminating revocation and expiry semantics.
+- Vendored SDK `Sandbox.getSshAudit()` + audit contract schemas; vendored MCP bridge adds read-only `ssh_audit` (67 tools), surfaces `hostKey` on SSH token/key create, removes `gateway` projections and updates SSH tool descriptions; bundled `corevelos-ssh` Agent Skill (14 skills / 27 files).
+- Bumped client/vendored defaults to `corevelos-cli/1.10.0`, `corevelos-sdk-ts/1.10.0`, `corevelos-mcp/1.10.0`.
+
 ## 1.9.1 (2026-12-26)
 
 - Pins the API-provided per-sandbox SSH host key: when `sandbox ssh-token-create` / `sandbox ssh` receives `hostKey` in the SSH grant response, the CLI writes it to a temporary `known_hosts` entry and runs `ssh` with `StrictHostKeyChecking=yes`; if `hostKey` is absent (older API), it keeps the persistent `known_hosts` file and `StrictHostKeyChecking=accept-new`. Vendored contract accepts optional `hostKey` on SSH token/key create responses.
