@@ -1,16 +1,18 @@
 import { z } from 'zod'
 
 /**
- * Per-sandbox SSH access grants for direct SSH over WebSocket.
+ * Per-sandbox SSH access grants.
  *
- * SSH connects straight to the guest's `sshd` over a WebSocket through
- * CubeProxy: the returned `host` is `8081-<sandboxId>.<domain>` on port `443`
- * and the caller connects as `root`. A token grant mints a short-lived
- * ephemeral key pair — its private key is returned once in `privateKey` and its
- * public half is injected into the guest's `/root/.ssh/authorized_keys`. A key
- * grant injects a customer-owned OpenSSH public key into the guest's
- * `/root/.ssh/authorized_keys`. Revoking a grant removes the injected key from
- * the guest. Neither shape is the Linux password used inside the guest.
+ * Direct SSH-over-WebSocket mode (`SSH_ACCESS_ENABLED`) provisions credentials
+ * into the guest account's `.ssh/authorized_keys` (`/root/.ssh/authorized_keys`
+ * in root mode; `/home/<username>/.ssh/authorized_keys` for a dynamically
+ * provisioned non-root account such as managed-cloud `corevelos`) and clients
+ * connect through CubeProxy's WebSocket SSH endpoint. A token grant is a freshly generated
+ * OpenSSH keypair whose private key is returned exactly once (only a SHA-256
+ * hash of it is stored); a key grant authorizes a customer-owned OpenSSH
+ * public key. Neither shape is the Linux password used inside the guest.
+ *
+ * Direct WebSocket SSH is the only SSH access path.
  */
 
 const SshGrantIdSchema = z.string().trim().min(1).max(128)
@@ -32,7 +34,7 @@ export const CreateSshTokenBodySchema = z
     label: SshLabelSchema.optional(),
     ttlSeconds: SshTtlSchema
       .default(3600)
-      .describe('Lifetime of the SSH token in seconds (default 3600s = 1h, max 86400s = 24h). Enforced at the guest.'),
+      .describe('Lifetime of the SSH token in seconds (default 3600s = 1h, max 86400s = 24h).'),
   })
   .strict()
 
@@ -73,71 +75,82 @@ export const SshKeySummarySchema = z.object({
 
 export const CreateSshTokenResponseSchema = z.object({
   record: SshTokenSummarySchema,
-  privateKey: z
-    .string()
-    .describe('One-time OpenSSH private key (PEM) for the ephemeral token key. Returned only here and never shown again.'),
-  host: z.string().describe('WebSocket SSH host: `8081-<sandboxId>.<domain>`.'),
-  port: z.number().int().min(1).max(65_535).describe('WebSocket SSH port (443).'),
-  username: z.string().describe('Guest SSH username (`root`).'),
-  hostKey: z
-    .string()
-    .optional()
-    .describe('Per-sandbox SSH host public key (`ssh-ed25519 ...`) to pin in known_hosts.'),
-  proxyCommand: z
-    .string()
-    .describe('SSH ProxyCommand helper invocation for direct SSH over WebSocket (for example `corevelos sandbox ssh-proxy <sandboxId>`).'),
-  command: z.string().describe('Ready-to-run client command (for example `corevelos sandbox ssh <sandboxId>`).'),
+  /** One-time OpenSSH private key generated for this grant; never persisted or shown again. */
+  privateKey: z.string(),
+  /** WebSocket SSH host: `<wsPort>-<sandboxId>.<domain>`. */
+  host: z.string(),
+  /** Public port clients connect to (443 behind the managed edge). */
+  port: z.number().int().min(1).max(65_535),
+  /** Guest account the generated key is authorized for. */
+  username: z.string(),
+  /** Per-sandbox SSH host public key (`ssh-ed25519 ...`) that clients should pin in known_hosts. */
+  hostKey: z.string().optional(),
+  /** Command used as the client's SSH `ProxyCommand`. */
+  proxyCommand: z.string(),
+  /** Ready-to-use CLI command that connects with the one-time private key. */
+  command: z.string(),
 })
 
 export const CreateSshKeyResponseSchema = z.object({
   record: SshKeySummarySchema,
-  host: z.string().describe('WebSocket SSH host: `8081-<sandboxId>.<domain>`.'),
-  port: z.number().int().min(1).max(65_535).describe('WebSocket SSH port (443).'),
-  username: z.string().describe('Guest SSH username (`root`).'),
-  hostKey: z
-    .string()
-    .optional()
-    .describe('Per-sandbox SSH host public key (`ssh-ed25519 ...`) to pin in known_hosts.'),
-  proxyCommand: z
-    .string()
-    .describe('SSH ProxyCommand helper invocation for direct SSH over WebSocket (for example `corevelos sandbox ssh-proxy <sandboxId>`).'),
-  command: z
-    .string()
-    .describe('Ready-to-run client command using your matching private key and ProxyCommand.'),
-})
-
-/** Direct SSH-over-WebSocket endpoint details for this deployment. */
-export const SshAccessEndpointSchema = z.object({
-  domain: z.string().min(1).describe('Domain used for WebSocket SSH hosts.'),
-  wsPort: z.number().int().min(1).max(65_535).describe('Guest WebSocket SSH port.'),
-  publicPort: z.number().int().min(1).max(65_535).describe('Public HTTPS port used to reach the WebSocket SSH host.'),
-  username: z.string().min(1).describe('Guest SSH username.'),
-  proxyCommand: z
-    .string()
-    .min(1)
-    .describe('ProxyCommand helper invocation template for this sandbox (for example `corevelos sandbox ssh-proxy <sandboxId>`).'),
-})
-
-/** Legacy raw-TCP SSH gateway endpoint, returned only while a deployment still exposes one. */
-export const SshGatewayEndpointSchema = z.object({
-  host: z.string().min(1),
+  /** WebSocket SSH host: `<wsPort>-<sandboxId>.<domain>`. */
+  host: z.string(),
+  /** Public port clients connect to (443 behind the managed edge). */
   port: z.number().int().min(1).max(65_535),
+  /** Guest account the customer key is authorized for. */
+  username: z.string(),
+  /** Per-sandbox SSH host public key (`ssh-ed25519 ...`) that clients should pin in known_hosts. */
+  hostKey: z.string().optional(),
+  /** Command used as the client's SSH `ProxyCommand`. */
+  proxyCommand: z.string(),
+  /** Example `ssh` invocation for the customer's own private key. */
+  command: z.string(),
+})
+
+/** Direct SSH-over-WebSocket endpoint and client command prefix for one sandbox. */
+export const SshAccessEndpointSchema = z.object({
+  domain: z.string(),
+  wsPort: z.number().int(),
+  publicPort: z.number().int(),
+  username: z.string(),
+  proxyCommand: z.string(),
+})
+
+/** One accepted or failed SSH login observed in the guest sshd auth log. */
+export const SshAuthEventSchema = z.object({
+  event: z.enum(['accepted', 'failed']),
+  user: z.string().nullable(),
+  fingerprint: z.string().nullable(),
+  source: z.string().nullable(),
+  reason: z.string().nullable(),
+})
+
+/** SSH session/auth audit snapshot for one sandbox. */
+export const SshAccessAuditSchema = z.object({
+  sandboxId: z.string(),
+  username: z.string(),
+  activeSessions: z.number().int().nonnegative(),
+  accepted: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  logAvailable: z.boolean(),
+  recent: z.array(SshAuthEventSchema),
+  alert: z.object({
+    threshold: z.number().int().min(1),
+    triggered: z.boolean(),
+  }),
+  checkedAt: z.string(),
 })
 
 export const ListSshTokensResponseSchema = z.object({
   items: z.array(SshTokenSummarySchema),
-  /** Direct SSH-over-WebSocket access endpoint, when SSH access is enabled on this deployment. */
+  /** Direct WebSocket SSH endpoint, when direct SSH access is enabled on this deployment. */
   sshAccess: SshAccessEndpointSchema.optional(),
-  /** Legacy raw-TCP gateway endpoint, when SSH access is enabled on an older deployment. */
-  gateway: SshGatewayEndpointSchema.optional(),
 })
 
 export const ListSshKeysResponseSchema = z.object({
   items: z.array(SshKeySummarySchema),
-  /** Direct SSH-over-WebSocket access endpoint, when SSH access is enabled on this deployment. */
+  /** Direct WebSocket SSH endpoint, when direct SSH access is enabled on this deployment. */
   sshAccess: SshAccessEndpointSchema.optional(),
-  /** Legacy raw-TCP gateway endpoint, when SSH access is enabled on an older deployment. */
-  gateway: SshGatewayEndpointSchema.optional(),
 })
 
 export const RevokeSshGrantResponseSchema = z.object({
@@ -153,7 +166,8 @@ export type CreateSshTokenBodyInput = z.input<typeof CreateSshTokenBodySchema>
 export type CreateSshKeyBody = z.infer<typeof CreateSshKeyBodySchema>
 export type CreateSshKeyBodyInput = z.input<typeof CreateSshKeyBodySchema>
 export type SshAccessEndpoint = z.infer<typeof SshAccessEndpointSchema>
-export type SshGatewayEndpoint = z.infer<typeof SshGatewayEndpointSchema>
+export type SshAuthEvent = z.infer<typeof SshAuthEventSchema>
+export type SshAccessAudit = z.infer<typeof SshAccessAuditSchema>
 export type SshTokenSummary = z.infer<typeof SshTokenSummarySchema>
 export type SshKeySummary = z.infer<typeof SshKeySummarySchema>
 export type CreateSshTokenResponse = z.infer<typeof CreateSshTokenResponseSchema>

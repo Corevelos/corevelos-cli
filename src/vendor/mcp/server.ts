@@ -261,6 +261,7 @@ const tools = [
   { name: 'list_ssh_keys', group: 'sandbox', readOnly: true },
   { name: 'revoke_ssh_key', group: 'sandbox', readOnly: false },
   { name: 'revoke_all_ssh_keys', group: 'sandbox', readOnly: false },
+  { name: 'ssh_audit', group: 'sandbox', readOnly: true },
   { name: 'list_databases', group: 'databases', readOnly: true },
   { name: 'get_database', group: 'databases', readOnly: true },
   { name: 'create_database', group: 'databases', readOnly: false },
@@ -486,23 +487,22 @@ export function createMcpServer(options: Options = {}): McpServer {
   const sshKeyFields = ['id','sandboxId','label','fingerprint','createdAt','expiresAt','revokedAt','lastUsedAt','active'] as const
   const sshAccessFields = ['domain','wsPort','publicPort','username','proxyCommand'] as const
   const sshList = (value: unknown, recordFields: readonly string[], subject: string) => {
-    const page = pick(value, ['items','sshAccess','gateway'])
+    const page = pick(value, ['items','sshAccess'])
     if (!Array.isArray(page.items)) throw new Error(`Invalid SSH ${subject} list.`)
     const sshAccess = page.sshAccess === undefined ? undefined : pick(page.sshAccess, sshAccessFields)
-    const gateway = page.gateway === undefined ? undefined : pick(page.gateway, ['host','port'])
     return {
       items: page.items.map(row => pick(row, recordFields)),
       ...(sshAccess === undefined ? {} : { sshAccess }),
-      ...(gateway === undefined ? {} : { gateway }),
     }
   }
-  register('create_ssh_token', sshTokenCreate, 'Mint a short-lived SSH access grant for a sandbox and return a one-time OpenSSH private key for direct SSH over WebSocket to the guest sshd through CubeProxy. The returned privateKey is shown only once; its public half is injected into the guest authorized_keys until the grant expires or is revoked. Connect with ssh -i <private-key> -o ProxyCommand=\'corevelos sandbox ssh-proxy <sandboxId>\' <username>@<sandboxId> or the returned command. No guest password login is involved; requires an SSH-ready template (for example corevelos-docker or corevelos-opencode).', ({ sandboxId, label, ttlSeconds }) => ({
+  register('create_ssh_token', sshTokenCreate, 'Mint a short-lived SSH token grant for direct SSH over WebSocket to a sandbox and return a one-time OpenSSH private key. The response carries privateKey (shown only once; save it mode 0600), host (8081-<sandboxId>.<domain>), port (443), username (the guest account from the API: root in OSS root mode, or the non-root corevelos account on managed cloud, provisioned on first grant with passwordless sudo while root login is disabled), optional hostKey (per-sandbox SSH host key rotated on first grant; pin it in known_hosts), proxyCommand, and command. The public half is written to the guest account\'s .ssh/authorized_keys until expiry or revocation; expiry only blocks new logins. Connect with ssh -i <private-key> -o ProxyCommand=\'corevelos sandbox ssh-proxy <sandboxId>\' <username>@<sandboxId> or the returned command. No guest password login is involved; requires an SSH-ready template (for example corevelos-docker or corevelos-opencode).', ({ sandboxId, label, ttlSeconds }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-tokens', method: 'POST',
     body: { ...(label === undefined ? {} : { label }), ...(ttlSeconds === undefined ? {} : { ttlSeconds }) },
   }), value => {
-    const result = pick(value, ['privateKey','host','port','username','proxyCommand','command','record'])
+    const result = pick(value, ['privateKey','hostKey','host','port','username','proxyCommand','command','record'])
     return {
       privateKey: result.privateKey,
+      ...(result.hostKey === undefined ? {} : { hostKey: result.hostKey }),
       host: result.host,
       port: result.port,
       username: result.username,
@@ -511,21 +511,22 @@ export function createMcpServer(options: Options = {}): McpServer {
       record: pick(result.record, sshGrantFields),
     }
   })
-  register('list_ssh_tokens', sandbox, 'List SSH access token grants for a sandbox plus the deployment\'s direct SSH-over-WebSocket sshAccess endpoint details (domain, wsPort, publicPort, username, proxyCommand), when enabled. Private keys are never returned here; no guest password login is involved.', ({ sandboxId }) => ({
+  register('list_ssh_tokens', sandbox, 'List SSH token grants for a sandbox (private keys are never returned) plus the deployment\'s direct SSH-over-WebSocket sshAccess endpoint details (domain, wsPort, publicPort, username, proxyCommand), when enabled. Direct WebSocket is the only SSH access path; no guest password login is involved.', ({ sandboxId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-tokens',
   }), value => sshList(value, sshGrantFields, 'token'))
-  register('revoke_ssh_token', sshTokenRef, 'Revoke one SSH access token grant for a sandbox. Revocation removes the injected public key from the guest authorized_keys, blocking new SSH logins with that key; no guest password login is involved.', ({ sandboxId, tokenId }) => ({
+  register('revoke_ssh_token', sshTokenRef, 'Revoke one SSH token grant for a sandbox: removes its key from the guest account\'s .ssh/authorized_keys and terminates active guest sshd sessions, ending both new logins and open SSH connections. A paused sandbox returns 409 until resumed; no guest password login is involved.', ({ sandboxId, tokenId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-tokens/' + encodeURIComponent(tokenId), method: 'DELETE',
   }), value => pick(value, ['revoked']))
-  register('revoke_all_ssh_tokens', sandbox, 'Revoke every SSH access token grant for a sandbox. Revocation removes their injected public keys from the guest authorized_keys; existing SSH sessions end as their connections close, and no guest password login is involved.', ({ sandboxId }) => ({
+  register('revoke_all_ssh_tokens', sandbox, 'Revoke every SSH token grant for a sandbox: removes their keys from the guest account\'s .ssh/authorized_keys and terminates active guest sshd sessions. A paused sandbox returns 409 until resumed; no guest password login is involved.', ({ sandboxId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-tokens', method: 'DELETE',
   }), value => pick(value, ['revoked']))
-  register('add_ssh_key', sshKeyCreate, 'Authorize a customer-owned OpenSSH public key for SSH access to a sandbox. The control plane injects it into the guest authorized_keys; connect with your matching private key and the returned ProxyCommand (corevelos sandbox ssh-proxy <sandboxId>) to the guest sshd over WebSocket through CubeProxy. Never send a private key; no guest password login is involved.', ({ sandboxId, publicKey, label, ttlSeconds }) => ({
+  register('add_ssh_key', sshKeyCreate, 'Authorize a customer-owned OpenSSH public key for direct SSH over WebSocket to a sandbox. The key is written to the guest account\'s .ssh/authorized_keys (the account is root in OSS root mode, or the non-root corevelos account on managed cloud, provisioned on first grant with passwordless sudo while root login is disabled). Connect as the returned username with your matching private key and the returned proxyCommand/command (corevelos sandbox ssh-proxy <sandboxId>), and pin the returned hostKey (per-sandbox host key rotated on first grant) in known_hosts. Never send a private key; no guest password login is involved.', ({ sandboxId, publicKey, label, ttlSeconds }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-keys', method: 'POST',
     body: { publicKey, ...(label === undefined ? {} : { label }), ...(ttlSeconds === undefined ? {} : { ttlSeconds }) },
   }), value => {
-    const result = pick(value, ['host','port','username','proxyCommand','command','record'])
+    const result = pick(value, ['hostKey','host','port','username','proxyCommand','command','record'])
     return {
+      ...(result.hostKey === undefined ? {} : { hostKey: result.hostKey }),
       host: result.host,
       port: result.port,
       username: result.username,
@@ -534,15 +535,18 @@ export function createMcpServer(options: Options = {}): McpServer {
       record: pick(result.record, sshKeyFields),
     }
   })
-  register('list_ssh_keys', sandbox, 'List authorized OpenSSH public key grants for a sandbox plus the deployment\'s direct SSH-over-WebSocket sshAccess endpoint details (domain, wsPort, publicPort, username, proxyCommand), when enabled. Keys are customer-owned OpenSSH public keys; no guest password login is involved.', ({ sandboxId }) => ({
+  register('list_ssh_keys', sandbox, 'List authorized OpenSSH public key grants for a sandbox (metadata only) plus the deployment\'s direct SSH-over-WebSocket sshAccess endpoint details (domain, wsPort, publicPort, username, proxyCommand), when enabled. Keys are customer-owned OpenSSH public keys; no guest password login is involved.', ({ sandboxId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-keys',
   }), value => sshList(value, sshKeyFields, 'key'))
-  register('revoke_ssh_key', sshKeyRef, 'Revoke one authorized OpenSSH public key for a sandbox. Revocation removes it from the guest authorized_keys, blocking new SSH logins with that key, and no guest password login is involved.', ({ sandboxId, keyId }) => ({
+  register('revoke_ssh_key', sshKeyRef, 'Revoke one authorized OpenSSH public key for a sandbox: removes it from the guest account\'s .ssh/authorized_keys and terminates active guest sshd sessions, ending both new logins and open SSH connections. A paused sandbox returns 409 until resumed; no guest password login is involved.', ({ sandboxId, keyId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-keys/' + encodeURIComponent(keyId), method: 'DELETE',
   }), value => pick(value, ['revoked']))
-  register('revoke_all_ssh_keys', sandbox, 'Revoke every authorized OpenSSH public key for a sandbox. Revocation removes them from the guest authorized_keys, blocking new SSH logins with those keys, and no guest password login is involved.', ({ sandboxId }) => ({
+  register('revoke_all_ssh_keys', sandbox, 'Revoke every authorized OpenSSH public key for a sandbox: removes them from the guest account\'s .ssh/authorized_keys and terminates active guest sshd sessions. A paused sandbox returns 409 until resumed; no guest password login is involved.', ({ sandboxId }) => ({
     route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-keys', method: 'DELETE',
   }), value => pick(value, ['revoked']))
+  register('ssh_audit', sandbox, 'Read a sandbox\'s SSH session and login audit snapshot: active guest sshd session count, accepted/failed login counts, recent accepted/failed auth events (event, user, key fingerprint, source, reason), failed-login alert state (threshold, triggered), whether the guest auth log is available, and checkedAt. Read-only; requires a running sandbox (409 while paused).', ({ sandboxId }) => ({
+    route: root + '/' + encodeURIComponent(sandboxId) + '/ssh-audit',
+  }), value => value)
 
   const ciRoot = '/api/v1/ci'
   register('ci_get_overview', z.strictObject({}), 'Inspect Cloud CI runner setup: GitHub App configuration, connected installations, runner template availability, size tiers, queue stats, public-repo safety settings, and recent jobs.', () => ({

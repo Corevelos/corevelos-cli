@@ -15,12 +15,40 @@ const PUBLIC_KEY =
   'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestPublicKeyMaterial0000000000000000000000'
 const PRIVATE_KEY =
   '-----BEGIN OPENSSH PRIVATE KEY-----\nTESTKEYMATERIAL\n-----END OPENSSH PRIVATE KEY-----\n'
+const HOST_KEY =
+  'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestHostKeyMaterial00000000000000000000'
 const SSH_ACCESS = {
   domain: 'example.test',
   wsPort: 8081,
   publicPort: 443,
-  username: 'root',
+  username: 'corevelos',
   proxyCommand: 'corevelos sandbox ssh-proxy sbx_ssh',
+}
+const SSH_AUDIT = {
+  sandboxId: 'sbx_ssh',
+  username: 'corevelos',
+  activeSessions: 2,
+  accepted: 5,
+  failed: 3,
+  logAvailable: true,
+  recent: [
+    {
+      event: 'accepted',
+      user: 'corevelos',
+      fingerprint: 'SHA256:testkeyfingerprint',
+      source: '203.0.113.10',
+      reason: 'publickey',
+    },
+    {
+      event: 'failed',
+      user: 'corevelos',
+      fingerprint: null,
+      source: '198.51.100.7',
+      reason: 'invalid-user-publickey',
+    },
+  ],
+  alert: { threshold: 5, triggered: false },
+  checkedAt: NOW,
 }
 const SSH_TOOL_NAMES = [
   'create_ssh_token',
@@ -31,6 +59,7 @@ const SSH_TOOL_NAMES = [
   'list_ssh_keys',
   'revoke_ssh_key',
   'revoke_all_ssh_keys',
+  'ssh_audit',
 ]
 
 function jsonResponse(response, status, body) {
@@ -144,18 +173,20 @@ const TOKEN_CREATED = {
   privateKey: PRIVATE_KEY,
   host: '8081-sbx_ssh.example.test',
   port: 443,
-  username: 'root',
+  username: 'corevelos',
+  hostKey: HOST_KEY,
   proxyCommand: 'corevelos sandbox ssh-proxy sbx_ssh',
   command: 'corevelos sandbox ssh sbx_ssh',
 }
 
 const KEY_COMMAND =
-  "ssh -i <your-private-key> -o ProxyCommand='corevelos sandbox ssh-proxy sbx_ssh' root@sbx_ssh"
+  "ssh -i <your-private-key> -o ProxyCommand='corevelos sandbox ssh-proxy sbx_ssh' corevelos@sbx_ssh"
 const KEY_CREATED = {
   record: keyRecord(),
   host: '8081-sbx_ssh.example.test',
   port: 443,
-  username: 'root',
+  username: 'corevelos',
+  hostKey: HOST_KEY,
   proxyCommand: 'corevelos sandbox ssh-proxy sbx_ssh',
   command: KEY_COMMAND,
 }
@@ -339,7 +370,11 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens' && request.method === 'POST') {
       jsonResponse(response, 201, TOKEN_CREATED)
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens' && request.method === 'GET') {
-      jsonResponse(response, 200, { items: [tokenRecord()], sshAccess: SSH_ACCESS })
+      jsonResponse(response, 200, {
+        items: [tokenRecord()],
+        sshAccess: SSH_ACCESS,
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+      })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens/sshtok_cli' && request.method === 'DELETE') {
       jsonResponse(response, 200, { revoked: true })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens' && request.method === 'DELETE') {
@@ -347,7 +382,11 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys' && request.method === 'POST') {
       jsonResponse(response, 201, KEY_CREATED)
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys' && request.method === 'GET') {
-      jsonResponse(response, 200, { items: [keyRecord()], sshAccess: SSH_ACCESS })
+      jsonResponse(response, 200, {
+        items: [keyRecord()],
+        sshAccess: SSH_ACCESS,
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+      })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys/sshkey_cli' && request.method === 'DELETE') {
       jsonResponse(response, 200, { revoked: true })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys' && request.method === 'DELETE') {
@@ -371,12 +410,14 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     assert.equal(humanToken.stdout.includes('proxyCommand: corevelos sandbox ssh-proxy sbx_ssh'), true)
     assert.equal(humanToken.stdout.includes('host: 8081-sbx_ssh.example.test'), true)
     assert.equal(humanToken.stdout.includes('port: 443'), true)
-    assert.equal(humanToken.stdout.includes('username: root'), true)
+    assert.equal(humanToken.stdout.includes('username: corevelos'), true)
     assert.doesNotMatch(humanToken.stdout, /TESTKEYMATERIAL|BEGIN OPENSSH PRIVATE KEY|privateKey/)
 
     const jsonToken = await runCli(['sandbox', 'ssh-token-create', 'sbx_ssh', '--json'], env)
     const parsedToken = JSON.parse(jsonToken.stdout)
     assert.equal(parsedToken.privateKey, PRIVATE_KEY)
+    assert.equal(parsedToken.username, 'corevelos')
+    assert.equal(parsedToken.hostKey, HOST_KEY)
     assert.equal(parsedToken.proxyCommand, 'corevelos sandbox ssh-proxy sbx_ssh')
     assert.equal(parsedToken.command, 'corevelos sandbox ssh sbx_ssh')
     assert.equal(parsedToken.record.id, 'sshtok_cli')
@@ -387,16 +428,17 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     assert.equal(humanList.code, 0)
     assert.match(humanList.stdout, /sshtok_cli\s+active\s+ci\s+expires=2026-12-26T00:00:00\.000Z/)
     assert.equal(
-      humanList.stderr.includes('sshAccess: wss://8081-sbx_ssh.example.test (port 443, username root)'),
+      humanList.stderr.includes('sshAccess: wss://8081-sbx_ssh.example.test (port 443, username corevelos)'),
       true,
     )
     assert.equal(humanList.stderr.includes('proxyCommand: corevelos sandbox ssh-proxy sbx_ssh'), true)
-    assert.doesNotMatch(humanList.stdout + humanList.stderr, /gateway:/)
+    assert.doesNotMatch(humanList.stdout + humanList.stderr, /gateway|legacy/i)
 
     const jsonList = await runCli(['sandbox', 'ssh-token-list', 'sbx_ssh', '--json'], env)
     const parsedList = JSON.parse(jsonList.stdout)
     assert.deepEqual(parsedList.sshAccess, SSH_ACCESS)
     assert.equal(parsedList.gateway, undefined)
+    assert.equal('gateway' in parsedList, false)
 
     const revoked = await runCli(['sandbox', 'ssh-token-revoke', 'sbx_ssh', 'sshtok_cli'], env)
     assert.deepEqual(JSON.parse(revoked.stdout), { revoked: true })
@@ -422,7 +464,7 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     assert.equal(humanKey.stdout.includes(`command: ${KEY_COMMAND}`), true)
     assert.equal(humanKey.stdout.includes('proxyCommand: corevelos sandbox ssh-proxy sbx_ssh'), true)
     assert.equal(humanKey.stdout.includes('host: 8081-sbx_ssh.example.test'), true)
-    assert.equal(humanKey.stdout.includes('username: root'), true)
+    assert.equal(humanKey.stdout.includes('username: corevelos'), true)
     assert.doesNotMatch(humanKey.stdout, /PRIVATE KEY|privateKey/)
     assert.equal(humanKey.stderr.includes('replace <your-private-key>'), true)
 
@@ -441,13 +483,15 @@ test('built CLI manages SSH token grants and public keys with the direct WebSock
     assert.equal(humanKeyList.code, 0)
     assert.match(humanKeyList.stdout, /sshkey_cli\s+active\s+laptop\s+SHA256:testkeyfingerprint/)
     assert.equal(
-      humanKeyList.stderr.includes('sshAccess: wss://8081-sbx_ssh.example.test (port 443, username root)'),
+      humanKeyList.stderr.includes('sshAccess: wss://8081-sbx_ssh.example.test (port 443, username corevelos)'),
       true,
     )
+    assert.doesNotMatch(humanKeyList.stdout + humanKeyList.stderr, /gateway|legacy/i)
 
     const jsonKeyList = await runCli(['sandbox', 'ssh-key-list', 'sbx_ssh', '--json'], env)
     const parsedKeys = JSON.parse(jsonKeyList.stdout)
     assert.deepEqual(parsedKeys.sshAccess, SSH_ACCESS)
+    assert.equal('gateway' in parsedKeys, false)
     assert.equal(parsedKeys.items[0].fingerprint, 'SHA256:testkeyfingerprint')
 
     const keyRevoked = await runCli(['sandbox', 'ssh-key-revoke', 'sbx_ssh', 'sshkey_cli'], env)
@@ -557,7 +601,7 @@ test('sandbox ssh mints an ephemeral key, launches ssh with the WebSocket ProxyC
       'LogLevel=ERROR',
       '-o',
       `ProxyCommand=${expectedProxyCommand('sbx_ssh')}`,
-      'root@sbx_ssh',
+      'corevelos@sbx_ssh',
       'echo',
       'hi',
     ])
@@ -996,7 +1040,7 @@ test('sandbox ssh-proxy exits promptly on SIGINT', async () => {
   }
 })
 
-test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields and sshAccess', async () => {
+test('bundled MCP bridge exposes SSH tools, ssh_audit, and direct-WSS fields', async () => {
   const fixture = await startFixture((request, response) => {
     assert.equal(request.headers.authorization, 'Bearer dummy-token')
     if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens' && request.method === 'POST') {
@@ -1008,6 +1052,7 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
       jsonResponse(response, 200, {
         items: [tokenRecord({ id: 'sshtok_mcp', label: 'laptop' })],
         sshAccess: SSH_ACCESS,
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
       })
     } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys' && request.method === 'POST') {
       jsonResponse(response, 201, {
@@ -1018,7 +1063,10 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
       jsonResponse(response, 200, {
         items: [keyRecord({ id: 'sshkey_mcp', fingerprint: 'SHA256:mcpfingerprint' })],
         sshAccess: SSH_ACCESS,
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
       })
+    } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-audit' && request.method === 'GET') {
+      jsonResponse(response, 200, SSH_AUDIT)
     } else {
       jsonResponse(response, 404, { error: { code: 'not_found', message: 'unknown route' } })
     }
@@ -1048,10 +1096,14 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
         method: 'tools/call',
         params: { name: 'list_ssh_keys', arguments: { sandboxId: 'sbx_ssh' } },
       },
+      {
+        method: 'tools/call',
+        params: { name: 'ssh_audit', arguments: { sandboxId: 'sbx_ssh' } },
+      },
     ])
     assert.equal(session.init.result.serverInfo.version, '1.9.1')
     const tools = session.results[0].result.tools
-    assert.equal(tools.length, 66)
+    assert.equal(tools.length, 67)
     const names = new Set(tools.map((tool) => tool.name))
     for (const name of SSH_TOOL_NAMES) assert.ok(names.has(name), `missing MCP tool ${name}`)
 
@@ -1059,7 +1111,8 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
     assert.equal(created.privateKey, PRIVATE_KEY)
     assert.equal(created.host, '8081-sbx_ssh.example.test')
     assert.equal(created.port, 443)
-    assert.equal(created.username, 'root')
+    assert.equal(created.username, 'corevelos')
+    assert.equal(created.hostKey, HOST_KEY)
     assert.equal(created.proxyCommand, 'corevelos sandbox ssh-proxy sbx_ssh')
     assert.equal(created.command, 'corevelos sandbox ssh sbx_ssh')
     assert.equal(created.record.id, 'sshtok_mcp')
@@ -1069,16 +1122,23 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
     assert.deepEqual(listed.sshAccess, SSH_ACCESS)
     assert.equal(listed.items[0].id, 'sshtok_mcp')
     assert.equal('privateKey' in listed.items[0], false)
+    assert.equal('gateway' in listed, false)
 
     const keyAdded = JSON.parse(session.results[3].result.content[0].text)
     assert.equal(keyAdded.command, KEY_COMMAND)
     assert.equal(keyAdded.proxyCommand, 'corevelos sandbox ssh-proxy sbx_ssh')
+    assert.equal(keyAdded.username, 'corevelos')
+    assert.equal(keyAdded.hostKey, HOST_KEY)
     assert.equal(keyAdded.record.fingerprint, 'SHA256:mcpfingerprint')
     assert.equal('privateKey' in keyAdded, false)
 
     const keysListed = JSON.parse(session.results[4].result.content[0].text)
     assert.deepEqual(keysListed.sshAccess, SSH_ACCESS)
     assert.equal(keysListed.items[0].fingerprint, 'SHA256:mcpfingerprint')
+    assert.equal('gateway' in keysListed, false)
+
+    const audit = JSON.parse(session.results[5].result.content[0].text)
+    assert.deepEqual(audit, SSH_AUDIT)
 
     assert.deepEqual(
       fixture.calls.map((call) => [call.method, call.url]),
@@ -1087,6 +1147,7 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
         ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-tokens'],
         ['POST', '/api/v1/sandboxes/sbx_ssh/ssh-keys'],
         ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-keys'],
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-audit'],
       ],
     )
     assert.deepEqual(fixture.calls[0].body, { label: 'laptop', ttlSeconds: 600 })
@@ -1094,4 +1155,203 @@ test('bundled MCP bridge exposes SSH tools with private-key/ProxyCommand fields 
   } finally {
     await fixture.close()
   }
+})
+
+test('sandbox SSH list commands report unavailable access without legacy gateway wording', async () => {
+  const fixture = await startFixture((request, response) => {
+    if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-tokens' && request.method === 'GET') {
+      jsonResponse(response, 200, {
+        items: [],
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+      })
+    } else if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-keys' && request.method === 'GET') {
+      jsonResponse(response, 200, {
+        items: [],
+        gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+      })
+    } else {
+      jsonResponse(response, 404, { error: { code: 'not_found', message: 'unknown route' } })
+    }
+  })
+  try {
+    const env = fixtureEnv(fixture.port)
+    for (const [command, emptyMessage] of [
+      ['ssh-token-list', 'no SSH tokens'],
+      ['ssh-key-list', 'no SSH public keys'],
+    ]) {
+      const human = await runCli(['sandbox', command, 'sbx_ssh'], env)
+      assert.equal(human.code, 0)
+      assert.equal(human.stdout.includes(emptyMessage), true)
+      assert.match(
+        human.stderr,
+        /SSH access is not enabled on this deployment: the API did not advertise sshAccess\./,
+      )
+      assert.doesNotMatch(human.stdout + human.stderr, /gateway|legacy/i)
+
+      const jsonRun = await runCli(['sandbox', command, 'sbx_ssh', '--json'], env)
+      assert.equal(jsonRun.code, 0)
+      assert.equal(jsonRun.stderr, '')
+      const parsed = JSON.parse(jsonRun.stdout)
+      assert.equal(parsed.sshAccess, undefined)
+      assert.equal('gateway' in parsed, false)
+    }
+    assert.deepEqual(
+      fixture.calls.map((call) => [call.method, call.url]),
+      [
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-tokens'],
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-tokens'],
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-keys'],
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-keys'],
+      ],
+    )
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('sandbox ssh-audit prints JSON and human snapshots with capped recent events', async () => {
+  let servedAudit = SSH_AUDIT
+  const fixture = await startFixture((request, response) => {
+    if (request.url === '/api/v1/sandboxes/sbx_ssh/ssh-audit' && request.method === 'GET') {
+      jsonResponse(response, 200, servedAudit)
+    } else {
+      jsonResponse(response, 404, { error: { code: 'not_found', message: 'unknown route' } })
+    }
+  })
+  try {
+    const env = fixtureEnv(fixture.port)
+    const jsonRun = await runCli(['sandbox', 'ssh-audit', 'sbx_ssh', '--json'], env)
+    assert.equal(jsonRun.code, 0)
+    assert.equal(jsonRun.stderr, '')
+    assert.deepEqual(JSON.parse(jsonRun.stdout), SSH_AUDIT)
+
+    servedAudit = {
+      ...SSH_AUDIT,
+      accepted: 13,
+      failed: 12,
+      alert: { threshold: 5, triggered: true },
+      recent: Array.from({ length: 25 }, (_, index) => ({
+        event: index % 2 === 0 ? 'accepted' : 'failed',
+        user: 'corevelos',
+        fingerprint: index % 2 === 0 ? `SHA256:key${index}` : null,
+        source: `src-${index}.example.test`,
+        reason: index % 2 === 0 ? 'publickey' : 'invalid-user-publickey',
+      })),
+    }
+    const humanRun = await runCli(['sandbox', 'ssh-audit', 'sbx_ssh'], env)
+    assert.equal(humanRun.code, 0)
+    assert.equal(humanRun.stderr, '')
+    for (const expected of [
+      'sandbox: sbx_ssh',
+      'username: corevelos',
+      'activeSessions: 2',
+      'accepted: 13',
+      'failed: 12',
+      'alert: threshold=5 triggered=true',
+      'logAvailable: true',
+      `checkedAt: ${NOW}`,
+      'recent (20 of 25):',
+      'event=accepted  user=corevelos  source=src-24.example.test  fingerprint=SHA256:key24  reason=publickey',
+      'event=failed  user=corevelos  source=src-23.example.test  fingerprint=-  reason=invalid-user-publickey',
+      '... 5 earlier recent events omitted; use --json for the full snapshot.',
+    ]) {
+      assert.equal(humanRun.stdout.includes(expected), true, `missing human audit output: ${expected}`)
+    }
+    assert.equal(humanRun.stdout.includes('source=src-5.example.test'), true)
+    assert.equal(humanRun.stdout.includes('source=src-4.example.test'), false)
+    assert.deepEqual(
+      fixture.calls.map((call) => [call.method, call.url]),
+      [
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-audit'],
+        ['GET', '/api/v1/sandboxes/sbx_ssh/ssh-audit'],
+      ],
+    )
+  } finally {
+    await fixture.close()
+  }
+})
+
+test('sandbox help lists ssh-audit and ssh-audit help shows usage', async () => {
+  const help = await runCli(['help', 'sandbox'], cleanEnv())
+  assert.equal(help.code, 0)
+  assert.match(help.stdout, /sandbox ssh-audit\s+Show SSH session and login audit for a sandbox/)
+
+  const detail = await runCli(['sandbox', 'ssh-audit', '--help'], cleanEnv())
+  assert.equal(detail.code, 0)
+  assert.equal(detail.stdout.includes('corevelos sandbox ssh-audit <id> [--json]'), true)
+
+  const missingId = await runCli(['sandbox', 'ssh-audit'], fixtureEnv(1))
+  assert.equal(missingId.code, 1)
+  assert.match(missingId.stderr, /Expected <id>/)
+})
+
+test('vendored SSH contract exposes audit schemas and drops legacy gateway fields', async () => {
+  const contract = await import(new URL('../dist/vendor/sdk/contract/ssh.js', import.meta.url).href)
+  const contractIndex = await import(new URL('../dist/vendor/sdk/contract/index.js', import.meta.url).href)
+  const sdk = await import(new URL('../dist/vendor/sdk/sandbox.js', import.meta.url).href)
+  assert.equal('SshGatewayEndpointSchema' in contract, false)
+  assert.equal(contractIndex.SshAccessAuditSchema, contract.SshAccessAuditSchema)
+  assert.equal(contractIndex.SshAuthEventSchema, contract.SshAuthEventSchema)
+  assert.equal(typeof sdk.Sandbox.prototype.getSshAudit, 'function')
+
+  assert.deepEqual(contract.SshAccessAuditSchema.parse(SSH_AUDIT), SSH_AUDIT)
+  assert.equal(contract.SshAccessAuditSchema.safeParse({ ...SSH_AUDIT, accepted: -1 }).success, false)
+  assert.equal(
+    contract.SshAccessAuditSchema.safeParse({ ...SSH_AUDIT, alert: { threshold: 0, triggered: false } }).success,
+    false,
+  )
+  assert.equal(
+    contract.SshAccessAuditSchema.safeParse({
+      ...SSH_AUDIT,
+      recent: [{ ...SSH_AUDIT.recent[0], event: 'logout' }],
+    }).success,
+    false,
+  )
+  const { alert: _alert, ...withoutAlert } = SSH_AUDIT
+  assert.equal(contract.SshAccessAuditSchema.safeParse(withoutAlert).success, false)
+
+  assert.equal(contract.SshAuthEventSchema.safeParse(SSH_AUDIT.recent[0]).success, true)
+  assert.equal(
+    contract.SshAuthEventSchema.safeParse({
+      event: 'failed',
+      user: null,
+      fingerprint: null,
+      source: null,
+      reason: 'invalid public key',
+    }).success,
+    true,
+  )
+  assert.equal(
+    contract.SshAuthEventSchema.safeParse({ event: 'failed', user: null, fingerprint: null, source: null })
+      .success,
+    false,
+  )
+
+  const tokenList = contract.ListSshTokensResponseSchema.parse({
+    items: [tokenRecord()],
+    sshAccess: SSH_ACCESS,
+    gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+  })
+  assert.equal('gateway' in tokenList, false)
+  assert.deepEqual(tokenList.sshAccess, SSH_ACCESS)
+  assert.equal(contract.ListSshTokensResponseSchema.safeParse({ items: [tokenRecord()] }).success, true)
+  assert.equal(
+    contract.ListSshTokensResponseSchema.safeParse({
+      items: [tokenRecord()],
+      sshAccess: { domain: 'example.test' },
+    }).success,
+    false,
+  )
+
+  const keyList = contract.ListSshKeysResponseSchema.parse({
+    items: [keyRecord()],
+    sshAccess: SSH_ACCESS,
+    gateway: { host: 'legacy-ssh.example.test', port: 2222 },
+  })
+  assert.equal('gateway' in keyList, false)
+  assert.deepEqual(keyList.sshAccess, SSH_ACCESS)
+
+  const created = contract.CreateSshTokenResponseSchema.parse(TOKEN_CREATED)
+  assert.equal(created.hostKey, HOST_KEY)
+  assert.equal(created.username, 'corevelos')
 })

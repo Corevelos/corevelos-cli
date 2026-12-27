@@ -138,11 +138,12 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
       env: cleanEnv,
     })
     const catalog = JSON.parse(listed.stdout)
-    assert.equal(catalog.skills.length, 13)
+    assert.equal(catalog.skills.length, 14)
     assert.ok(catalog.skills.some(s => s.name === 'corevelos' && s.uri === 'skill://corevelos/SKILL.md'))
     assert.ok(catalog.skills.some(s => s.name === 'corevelos-databases'))
+    assert.ok(catalog.skills.some(s => s.name === 'corevelos-ssh'))
     const totalFiles = catalog.skills.reduce((sum, s) => sum + s.files.length, 0)
-    assert.equal(totalFiles, 26)
+    assert.equal(totalFiles, 27)
 
     const dryRun = await exec(
       process.execPath,
@@ -151,7 +152,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     )
     const drySummary = JSON.parse(dryRun.stdout)
     assert.equal(drySummary.dryRun, true)
-    assert.equal(drySummary.installed.length, 13)
+    assert.equal(drySummary.installed.length, 14)
     await assert.rejects(lstat(join(workDir, '.agents', 'skills')))
 
     const first = await exec(
@@ -166,7 +167,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     )
     const firstSummary = JSON.parse(first.stdout)
     assert.equal(firstSummary.scope, 'project')
-    assert.equal(firstSummary.installed.length, 13)
+    assert.equal(firstSummary.installed.length, 14)
     assert.equal(firstSummary.updated.length, 0)
     assert.equal(firstSummary.unchanged.length, 0)
 
@@ -191,7 +192,7 @@ test('built CLI lists and installs bundled Agent Skills offline with industry-st
     const secondSummary = JSON.parse(second.stdout)
     assert.equal(secondSummary.installed.length, 0)
     assert.equal(secondSummary.updated.length, 0)
-    assert.equal(secondSummary.unchanged.length, 13)
+    assert.equal(secondSummary.unchanged.length, 14)
 
     const globalRun = await exec(
       process.execPath,
@@ -248,7 +249,7 @@ test('built CLI mcp start serves SEP-2640 skills and fallback tools over stdio',
 
     const list = await rpc(2, 'skills/list', {})
     assert.equal(list.result.resultType, 'complete')
-    assert.equal(list.result.skills.length, 13)
+    assert.equal(list.result.skills.length, 14)
 
     const firstSkill = list.result.skills[0]
     const firstRes = firstSkill.resources[0]

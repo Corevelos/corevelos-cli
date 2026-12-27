@@ -8,6 +8,7 @@ import {
   SandboxNetworkPolicySchema,
   SandboxStateSchema,
   StorageBackendSchema,
+  type SshAccessAudit,
   type SshAccessEndpoint,
   type SandboxDto,
 } from '../vendor/sdk/contract/index.js'
@@ -472,6 +473,40 @@ function printSshGrant(io: CliIo, created: SshCreatedSummary): void {
   printLine(io, `host: ${created.host}`)
   printLine(io, `port: ${created.port}`)
   printLine(io, `username: ${created.username}`)
+}
+
+const SSH_AUDIT_RECENT_LIMIT = 20
+
+function formatSshAuthEvent(event: SshAccessAudit['recent'][number]): string {
+  return [
+    `event=${event.event}`,
+    `user=${event.user ?? '-'}`,
+    `source=${event.source ?? '-'}`,
+    `fingerprint=${event.fingerprint ?? '-'}`,
+    `reason=${event.reason ?? '-'}`,
+  ].join('  ')
+}
+
+function printSshAudit(io: CliIo, audit: SshAccessAudit): void {
+  printLine(io, `sandbox: ${audit.sandboxId}`)
+  printLine(io, `username: ${audit.username}`)
+  printLine(io, `activeSessions: ${audit.activeSessions}`)
+  printLine(io, `accepted: ${audit.accepted}`)
+  printLine(io, `failed: ${audit.failed}`)
+  printLine(io, `alert: threshold=${audit.alert.threshold} triggered=${audit.alert.triggered}`)
+  printLine(io, `logAvailable: ${audit.logAvailable}`)
+  printLine(io, `checkedAt: ${audit.checkedAt}`)
+  if (audit.recent.length === 0) {
+    printLine(io, 'recent: none')
+    return
+  }
+  const shown = audit.recent.slice(-SSH_AUDIT_RECENT_LIMIT)
+  const omitted = audit.recent.length - shown.length
+  printLine(io, `recent (${shown.length}${omitted > 0 ? ` of ${audit.recent.length}` : ''}):`)
+  for (const event of shown) printLine(io, `  ${formatSshAuthEvent(event)}`)
+  if (omitted > 0) {
+    printLine(io, `  ... ${omitted} earlier recent events omitted; use --json for the full snapshot.`)
+  }
 }
 
 // ── lifecycle ───────────────────────────────────────────────────────────────
@@ -1280,7 +1315,7 @@ const aiGatewaySetCmd = command(
 
 const sshTokenCreateCmd = command(
   'sandbox ssh-token-create',
-  'Mint a short-lived SSH token grant (one-time OpenSSH private key is printed only with --json).',
+  'Mint a short-lived SSH token for direct SSH over WebSocket (one-time OpenSSH private key is printed only with --json).',
   'corevelos sandbox ssh-token-create <id> [--label <label>] [--ttl-seconds <n>] [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, { label: 'string', 'ttl-seconds': 'string', json: 'boolean' })
@@ -1306,7 +1341,7 @@ const sshTokenCreateCmd = command(
 
 const sshTokenListCmd = command(
   'sandbox ssh-token-list',
-  'List SSH token grant metadata for a sandbox (private keys are never returned).',
+  'List SSH token grants and the direct WebSocket sshAccess endpoint for a sandbox (private keys are never returned).',
   'corevelos sandbox ssh-token-list <id> [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, { json: 'boolean' })
@@ -1318,8 +1353,8 @@ const sshTokenListCmd = command(
     }
     if (page.sshAccess !== undefined) {
       printSshAccess(io, id!, page.sshAccess)
-    } else if (page.gateway !== undefined) {
-      io.err('note: this deployment advertises only the legacy raw-TCP SSH gateway; direct SSH over WebSocket (sshAccess) is not enabled.\n')
+    } else {
+      io.err('note: SSH access is not enabled on this deployment: the API did not advertise sshAccess.\n')
     }
     if (page.items.length === 0) {
       printLine(io, 'no SSH tokens')
@@ -1338,7 +1373,7 @@ const sshTokenListCmd = command(
 
 const sshTokenRevokeCmd = command(
   'sandbox ssh-token-revoke',
-  'Revoke one SSH token grant and remove its key from the guest authorized_keys.',
+  'Revoke one SSH token grant (removes its key from the guest account and terminates active SSH sessions).',
   'corevelos sandbox ssh-token-revoke <id> <tokenId>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -1350,7 +1385,7 @@ const sshTokenRevokeCmd = command(
 
 const sshTokenRevokeAllCmd = command(
   'sandbox ssh-token-revoke-all',
-  'Revoke every SSH token grant for a sandbox.',
+  'Revoke every SSH token grant for a sandbox and terminate its active SSH sessions.',
   'corevelos sandbox ssh-token-revoke-all <id>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -1362,7 +1397,7 @@ const sshTokenRevokeAllCmd = command(
 
 const sshKeyAddCmd = command(
   'sandbox ssh-key-add',
-  'Authorize an OpenSSH public key for SSH access (returns the ssh ProxyCommand to use with your private key).',
+  'Authorize an OpenSSH public key for direct SSH over WebSocket (returns ProxyCommand and command for the account from the API).',
   'corevelos sandbox ssh-key-add <id> (--public-key <line> | --public-key-file <path>) [--label <label>] [--ttl-seconds <n>] [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, {
@@ -1409,7 +1444,7 @@ const sshKeyAddCmd = command(
 
 const sshKeyListCmd = command(
   'sandbox ssh-key-list',
-  'List authorized SSH public keys for a sandbox and its SSH-over-WebSocket endpoint.',
+  'List authorized SSH public keys and the direct WebSocket sshAccess endpoint for a sandbox.',
   'corevelos sandbox ssh-key-list <id> [--json]',
   async (argv, io) => {
     const { positionals, values } = args(argv, { json: 'boolean' })
@@ -1421,8 +1456,8 @@ const sshKeyListCmd = command(
     }
     if (page.sshAccess !== undefined) {
       printSshAccess(io, id!, page.sshAccess)
-    } else if (page.gateway !== undefined) {
-      io.err('note: this deployment advertises only the legacy raw-TCP SSH gateway; direct SSH over WebSocket (sshAccess) is not enabled.\n')
+    } else {
+      io.err('note: SSH access is not enabled on this deployment: the API did not advertise sshAccess.\n')
     }
     if (page.items.length === 0) {
       printLine(io, 'no SSH public keys')
@@ -1441,7 +1476,7 @@ const sshKeyListCmd = command(
 
 const sshKeyRevokeCmd = command(
   'sandbox ssh-key-revoke',
-  'Revoke one authorized SSH public key and remove it from the guest authorized_keys.',
+  'Revoke one authorized SSH public key (removes it from the guest account and terminates active SSH sessions).',
   'corevelos sandbox ssh-key-revoke <id> <keyId>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -1453,7 +1488,7 @@ const sshKeyRevokeCmd = command(
 
 const sshKeyRevokeAllCmd = command(
   'sandbox ssh-key-revoke-all',
-  'Revoke every authorized SSH public key for a sandbox.',
+  'Revoke every authorized SSH public key for a sandbox and terminate its active SSH sessions.',
   'corevelos sandbox ssh-key-revoke-all <id>',
   async (argv, io) => {
     const { positionals } = args(argv, {})
@@ -1463,9 +1498,26 @@ const sshKeyRevokeAllCmd = command(
   },
 )
 
+const sshAuditCmd = command(
+  'sandbox ssh-audit',
+  'Show SSH session and login audit for a sandbox (active sessions, accepted/failed logins, alert state).',
+  'corevelos sandbox ssh-audit <id> [--json]',
+  async (argv, io) => {
+    const { positionals, values } = args(argv, { json: 'boolean' })
+    const [id] = positional(positionals, 1, 'Expected <id>.')
+    const audit = await Sandbox.connect(id!).getSshAudit(runtime.getStore()?.signal)
+    if (values.json === true) {
+      json(io, audit)
+      return 0
+    }
+    printSshAudit(io, audit)
+    return 0
+  },
+)
+
 const sshCmd = command(
   'sandbox ssh',
-  'SSH into a sandbox over its WebSocket sshd endpoint using an ephemeral key (minted, used, and revoked automatically).',
+  'SSH into a sandbox over its WebSocket sshd endpoint as the account from the API, using an ephemeral key (minted, used, and revoked automatically).',
   'corevelos sandbox ssh <id> [--label <label>] [--ttl-seconds <n>] [-- <command...>]',
   async (argv, io) => {
     const id = requireId(argv, 'sandbox ssh')
@@ -1631,6 +1683,7 @@ export const sandboxCommands: readonly CommandSpec[] = [
   sshKeyListCmd,
   sshKeyRevokeCmd,
   sshKeyRevokeAllCmd,
+  sshAuditCmd,
   sshCmd,
   sshProxyCmd,
   aiGatewayCmd,
